@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+.e2e-update/
+# Android / Capacitor (Milestone 1): never commit build output, local paths, keys or Firebase config
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/google-services.json
+*.jks
+*.keystore
+*.p12
+dist-app/
+.unit-sitecheck/
