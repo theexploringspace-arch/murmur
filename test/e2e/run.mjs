@@ -748,8 +748,22 @@ test('a new phone: backup file, online login (username + passphrase) and move-to
     await E.page.fill(tid('move-paste'), code); await E.page.click(tid('move-paste-go'));
     await userReady(E.page);
     assert.equal(await E.page.inputValue(tid('unlock-user')), 'alice_test', 'same username, remembered');
+    // MOVE-ORDERING FIX: the new phone has the account saved but has NOT unlocked it yet. The old phone
+    // must still be intact — it polls for "received" every 3 s, so give it well over two polls.
+    // (Compare booleans, never a Playwright handle: a failing assert.equal on a handle makes Node print
+    // the whole Playwright object graph and the test process runs out of memory instead of failing.)
+    await D.page.waitForTimeout(8000);
+    assert.equal(!!(await D.page.$(tid('get-started'))), false, 'old phone must not erase before the new one unlocks');
+    assert.equal(!!(await D.page.$(tid('move-code'))), true, 'old phone still showing the move code, account intact');
+    // Simulate the new phone being killed at exactly that moment (app closed, nothing unlocked)…
+    await E.page.close();
+    await D.page.waitForTimeout(4000);
+    assert.equal(!!(await D.page.$(tid('get-started'))), false, 'still intact after the new phone died');
+    // …then reopened: the account was saved, so it goes straight to unlock; unlocking sends "received".
+    E.page = await E.ctx.newPage(); await E.page.goto(ORIGIN + '/');
+    await userReady(E.page);
     await E.page.fill(tid('unlock-pass'), PASS); await E.page.click(tid('unlock'));
-    await D.page.waitForSelector(tid('get-started'), { timeout: 30000 }); // the old phone erased itself
+    await D.page.waitForSelector(tid('get-started'), { timeout: 30000 }); // only now: the old phone erased itself
     await openBob(E);
     await logHas(E, 'got it');
     await send(E, 'moved without a backup file');

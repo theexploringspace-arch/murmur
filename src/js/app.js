@@ -276,6 +276,7 @@ async function openVault(vault) {
   // Announce this phone — and, after a restore, take the account over — BEFORE renewing links, so the
   // old copy knows the re-keyed messages aren't its to throw away.
   await syncDevices().catch((e) => console.warn('devices:', e.message)); // performs a pending take-over
+  await sendPendingMoveAck(); // a move into this phone: only now may the old phone erase itself
   // Restored from a file/online backup (an older copy): renew every secure link once.
   if (S.remote && S.slot === 'a' && (await store.get('restore/pending'))) {
     await S.remote.resyncAll().catch((e) => console.warn('resync:', e.message));
@@ -293,7 +294,7 @@ async function startRemote() {
   await r.load();
   r.beforeDrop = accountMovedHere;
   S.remote = r;
-  r.on('status', (v) => { S.relayOnline = v; if (v) syncProfiles(); rerenderIf('home'); rerenderIf('chat'); rerenderIf('settings'); })
+  r.on('status', (v) => { S.relayOnline = v; if (v) { syncProfiles(); sendPendingMoveAck(); } rerenderIf('home'); rerenderIf('chat'); rerenderIf('settings'); })
     .on('message', (cid, m) => onRemoteMessage(cid, m).catch((e) => console.warn(e)))
     .on('joined', (j) => onRemoteJoined(j).catch((e) => console.warn(e)))
     .on('sent', (cid, mid) => setMsgStatus(cid, mid, 'sent'))
@@ -2901,11 +2902,27 @@ async function eraseThisPhone() {
   go('welcome');
 }
 
+/**
+ * Move-to-phone, receiving side: tell the old phone "received" — which makes it erase itself — only
+ * once this phone holds the account AND has unlocked it (we are inside openVault). Kept in the outer
+ * store until the relay accepts it, so a failure here just means the old phone keeps waiting and we
+ * retry on the next unlock or when the relay comes back. Only for the real account slot.
+ */
+async function sendPendingMoveAck() {
+  if (S.slot !== 'a') return;
+  const ack = await store.get('move/ack'); if (!ack) return;
+  try {
+    await writeBox(RELAY_URL, fromB64u(ack), [utf8('received')]);
+    await store.delete('move/ack');
+  } catch (e) { console.warn('move ack (will retry):', e.message); }
+}
+
 // ---- the new phone: "I already have an account" ----
-async function finishRestore(pkg, passphrase, via) {
+async function finishRestore(pkg, passphrase, via, moveAck = null) {
   if (await anyVault(store)) await store.clear(); // replacing (the person confirmed)
   await BK.importVault(store, SLOTS.a, pkg);
   await store.put('device/take', { via }); // the next unlock takes the account over on this phone (devices.js)
+  if (moveAck) await store.put('move/ack', moveAck); // "received" is sent after the first unlock, not now
   await ensureSlots(store);
   if (passphrase) {
     const { vault, slot } = await unlockAny(store, passphrase);
@@ -3005,9 +3022,12 @@ VIEWS.restore = (mode = null) => {
       const sealed = BK.fromChunks((await readBox(RELAY_URL, k.box)).map((r) => r.data));
       if (!sealed) throw new Error('Nothing waiting for this code — keep the old phone on the code screen, then try again.');
       const pkg = await BK.openSealed(sealed, { key: k.key });
-      await writeBox(RELAY_URL, k.ack, [utf8('received')]);     // tells the old phone it can erase itself
-      await finishRestore(pkg, null, 'move');
-      toast('Moved! Unlock with your username and passphrase.', 'success', 8000);
+      // Do NOT tell the old phone "received" yet: it erases itself on that signal. The signal goes out
+      // only after this phone has SAVED the account and UNLOCKED it once (sendPendingMoveAck, called
+      // from openVault). A crash, kill or full storage before then leaves the old phone intact and
+      // still waiting. (Before this fix the signal came first: a crash in between lost the account.)
+      await finishRestore(pkg, null, 'move', toB64u(k.ack));
+      toast('Account received. Unlock it with your username and passphrase — your old phone erases itself only after that.', 'success', 9000);
       return false;
     } catch (ex) { err.textContent = ex.message; return true; }
   };
