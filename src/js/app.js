@@ -6,6 +6,7 @@ import { IdbStore } from './core/storage.js';
 import { Conversation, MAX_FILE, MAX_TEXT, APP_VERSION, newId, fileExtra } from './core/conversation.js';
 import { Remote } from './core/remote.js';
 import { RELAY_URL } from './config.js';
+import * as P from './platform.js';
 import { linkify, inspectFile, lookalikeNames, impersonates, riskyAsk } from './core/safety.js';
 import { sha256 } from './core/crypto.js';
 import { stripMetadata } from './core/media.js';
@@ -213,7 +214,8 @@ function strength(p) {
 
 // ---------------------------------------------------------------- lifecycle
 async function boot() {
-  registerServiceWorker();
+  if (P.USE_SERVICE_WORKER) registerServiceWorker(); // the app ships its files in the APK (platform.js)
+  else P.clearShareCache(); // app: temporary copies from earlier shares
   wireAutoLock();
   // An invite link (…/#i=…) was opened: remember it, then remove it from the address
   // bar so it isn't left in history or shown over someone's shoulder.
@@ -588,6 +590,7 @@ function lock(reason) {
   for (const msgs of S.chats.values()) for (const m of msgs) dropFileUrl(m);
   for (const u of PIC_URLS.values()) URL.revokeObjectURL(u); PIC_URLS.clear();
   for (const u of WALL_URLS.values()) URL.revokeObjectURL(u); WALL_URLS.clear(); // wallpapers are vault data too
+  P.clearShareCache(); // app only: decrypted copies handed to the share sheet
   for (const s of [...(S.statuses?.values() || [])].flat()) if (s.url) URL.revokeObjectURL(s.url);
   closeStatusOverlay(); closeViewer();
   endCall('locked');
@@ -1000,11 +1003,11 @@ VIEWS.linkinvite = () => {
   const box = h('textarea.code', { readonly: true, rows: 4, 'data-testid': 'invite-link', 'aria-label': 'Invite link' });
   const exp = h('p.hint');
   body.append(h('div.spinner'));
-  S.remote.createInvite(new URL('./', location.href).href).then((inv) => {
+  S.remote.createInvite(P.publicBase()).then((inv) => { // the WEBSITE's address, also inside the app
     box.value = inv.link;
     exp.textContent = `Works once. Expires ${new Date(inv.expires * 1000).toLocaleString()}.`;
     const copy = async () => { try { await navigator.clipboard.writeText(inv.link); toast('Invite link copied'); } catch { box.select(); toast('Select the link and copy it'); } };
-    const share = async () => { try { await navigator.share({ title: 'Murmur invite', text: `${S.profile.name} invites you to chat privately on Murmur. Open this link:`, url: inv.link }); } catch (e) { if (e.name !== 'AbortError') copy(); } };
+    const share = async () => { try { await P.shareText({ title: 'Murmur invite', text: `${S.profile.name} invites you to chat privately on Murmur. Open this link:`, url: inv.link }); } catch (e) { if (e.name !== 'AbortError') copy(); } };
     clear(body).append(
       h('ol.steps',
         h('li', h('strong', 'Send this link'), ' to your friend — by text, WhatsApp, email…'),
@@ -1012,7 +1015,7 @@ VIEWS.linkinvite = () => {
         h('li', h('strong', 'Then call them'), ' and compare your safety numbers (contact ⓘ). That proves nobody swapped the link on the way.')),
       box,
       h('div.share',
-        navigator.share ? h('button.primary', { onclick: share }, icon('share', 18), ' Share link') : null,
+        P.canShareText() ? h('button.primary', { onclick: share }, icon('share', 18), ' Share link') : null,
         h('button', { onclick: copy, 'data-testid': 'copy-invite' }, icon('copy', 18), ' Copy link')),
       exp,
       h('p.hint.small', 'Don’t post invite links publicly: anyone who opens it first becomes your contact. If a stranger uses it, you’ll be asked before they can send you links or files.'));
@@ -1160,12 +1163,12 @@ function shareRow(textCode) {
     catch { textCode.hidden = false; textCode.select(); toast('Select the text and copy it'); }
   };
   const share = async () => {
-    try { await navigator.share({ text: textCode.value }); } catch (e) { if (e.name !== 'AbortError') copy(); }
+    try { await P.shareText({ text: textCode.value }); } catch (e) { if (e.name !== 'AbortError') copy(); }
   };
   textCode.hidden = true;
   return h('div.share',
     h('button', { onclick: copy, 'data-testid': 'copy-code' }, icon('copy', 18), ' Copy code'),
-    navigator.share ? h('button', { onclick: share }, icon('share', 18), ' Send nearby') : null,
+    P.canShareText() ? h('button', { onclick: share }, icon('share', 18), ' Send nearby') : null,
     h('button.link', { onclick: () => { textCode.hidden = !textCode.hidden; }, 'data-testid': 'show-text' }, 'Show as text'),
     textCode,
     h('small.hint', '“Send nearby” works offline via AirDrop / Quick Share.'));
@@ -1244,7 +1247,7 @@ async function checkLink(seg, cid, dir) {
   if (v === 'copy') { try { await navigator.clipboard.writeText(seg.text); toast('Link copied'); } catch {} }
   if (v === 'open') {
     if (a.risk === 'high' && !(await modal({ title: 'Are you sure?', body: [`This link was flagged as dangerous. It goes to ${a.unicodeHost}.`], actions: [['Cancel', false], ['Open', true, 'danger']] }))) return;
-    window.open(a.href, '_blank', 'noopener,noreferrer');
+    P.openExternal(a.href).catch((e) => toast(`Couldn’t open the link: ${e.message}`, 'error'));
   }
 }
 
@@ -1256,6 +1259,13 @@ async function saveFile(m, cid) {
       body: [h('p', h('strong', m.file.name)), h('ul', sf.reasons.map((r) => h('li', r)))],
       actions: [['Cancel', false], [sf.verdict === 'danger' ? 'Save anyway' : 'Save', true, sf.verdict === 'danger' ? 'danger' : 'primary']] });
     if (!ok) return;
+  }
+  // The Android app: no <a download> and no browser share sheet in a WebView — hand a copy to the
+  // system share sheet ("Save to Files", Drive, Gallery…). platform.js keeps the name safe.
+  if (P.nativeShare()) {
+    try { await P.shareFileNative(m.file.blob || await (await fetch(m.file.url)).blob(), m.file.name); }
+    catch (e) { if (e.name !== 'AbortError') toast(`Couldn’t save the file: ${e.message}`, 'error'); }
+    return;
   }
   // Phones: <a download> on a blob does nothing useful in an iPhone Home Screen app (and
   // can strand you on a preview with no way back). The system share sheet is the real
@@ -1632,7 +1642,7 @@ function locCard(m) {
       h('button', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(`${L.lat}, ${L.lon}`); toast('Coordinates copied'); } catch {} } }, 'Copy'),
       h('button', { type: 'button', onclick: async () => {
         const ok = await modal({ title: 'Open in a map app?', body: ['The map company (Apple, Google…) will see this location, and you need internet to load the map. Murmur itself sends nothing.'], actions: [['Cancel', false], ['Open map', true, 'primary']] });
-        if (ok) window.open(/iPhone|iPad|Mac/.test(navigator.userAgent) ? mapLinks(L).apple : mapLinks(L).osm, '_blank', 'noopener,noreferrer');
+        if (ok) P.openExternal(/iPhone|iPad|Mac/.test(navigator.userAgent) ? mapLinks(L).apple : mapLinks(L).osm).catch((e) => toast(`Couldn’t open the map: ${e.message}`, 'error'));
       } }, 'Map')));
 }
 
@@ -2673,6 +2683,10 @@ async function askPassphrase(title, body, extra = []) {
   }
 }
 async function shareOrDownload(bytes, name) {
+  if (P.nativeShare()) { // the app (platform.js); errors reach the caller's "Backup failed" toast
+    try { await P.shareFileNative(bytes, name); } catch (e) { if (e.name !== 'AbortError') throw e; }
+    return;
+  }
   const f = new File([bytes], name, { type: 'application/octet-stream' });
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) {
     try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; }
@@ -3824,12 +3838,14 @@ const SETTINGS_PAGE = {
     // "checking…" while it loads; "unavailable" only if it really can't be read.
     const fp = h('code.small', { 'data-testid': 'build-fp' }, 'checking…');
     fetch('./build-info.json').then((r) => r.json()).then((b) => { fp.textContent = b.fingerprint; }).catch(() => { fp.textContent = 'unavailable'; });
-    const sw = h('span', { 'data-testid': 'offline-status' }, navigator.serviceWorker?.controller ? 'Installed — works with no network'
+    const sw = h('span', { 'data-testid': 'offline-status' }, P.IS_APP ? 'Android app — works with no network'
+      : navigator.serviceWorker?.controller ? 'Installed — works with no network'
       : offlineError || 'Not installed yet (reload once while online)');
     return [
       h('p', `Murmur ${APP_VERSION} · `, sw),
       h('p.hint', 'Build fingerprint (compare with a friend to confirm you run identical code): '), fp,
-      updateBanner() || h('button', { onclick: () => { checkForUpdate(); toast('Checking for a new version…'); }, 'data-testid': 'check-update' }, 'Check for update'),
+      P.IS_APP ? h('p.hint', { 'data-testid': 'app-updates' }, 'Updates for the app come through the app store.')
+        : updateBanner() || h('button', { onclick: () => { checkForUpdate(); toast('Checking for a new version…'); }, 'data-testid': 'check-update' }, 'Check for update'),
       h('button', { onclick: () => go('about') }, icon('shield', 18), ' How Murmur protects you'),
     ];
   },

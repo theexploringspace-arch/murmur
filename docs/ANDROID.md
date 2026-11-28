@@ -1,0 +1,140 @@
+# Murmur for Android (Capacitor) — Milestone 1
+
+The Android app is **the same Murmur**: the same files the website serves, inside an Android
+WebView, plus three official Capacitor plugins for what a WebView can't do. No rewrite, no
+framework, no bundler; the encryption, vault and protocol are untouched.
+
+## How it fits together
+
+```
+ src/  ──build.mjs──►  dist/       the website (service worker, _headers)
+       └─--target app─► dist-app/  the app's files  ──npx cap sync──►  android/ (APK)
+```
+
+| Piece | What it does |
+|---|---|
+| `src/js/config.js` | `TARGET = 'web'`; `--target app` rewrites it to `'app'`. `PUBLIC_URL` = the website address. |
+| `src/js/platform.js` | The only code that knows about the app. Everything else asks it. |
+| `tools/build.mjs --target app` | Same files and same CSP as the website; no service worker, no `_headers`. |
+| `capacitor.config.json` | App id, app name, `webDir: dist-app`, plugin-call logging off. |
+| `tools/android-prepare.mjs` | Run once after `npx cap add android`: backups off, permissions on. |
+
+### Why each change was needed
+
+* **Sharing** — Android's WebView has no `navigator.share`, so the Share buttons would vanish.
+  The app uses the **Share** plugin.
+* **Saving files** (backups, received photos/documents) — a WebView ignores `<a download>`.
+  The app writes a temporary copy into its **private cache** (**Filesystem** plugin, no storage
+  permission) and opens the share sheet ("Save to Files", Drive…). Those copies are deleted at
+  the next start and on lock. File names come from other people, so `safeFileName()` makes
+  sure a name like `../../databases/x` can't escape the share folder (tested).
+* **Links** — `window.open` in a WebView goes nowhere useful. The app opens web links in a
+  Custom Tab (**Browser** plugin) after Murmur's usual link check; non-web schemes
+  (`javascript:`, `intent:`, `file:`) are refused.
+* **Invite links** — they were built from the page's own address. In the app that is
+  `https://localhost/`, which means nothing on a friend's phone; the app uses `PUBLIC_URL`.
+* **No service worker** — the app's files are inside the APK and updates come through the
+  store, so the web update machinery is switched off (Settings → Help says so).
+
+### How the plugins are reached without a bundler
+
+On Android, Capacitor installs its bridge (`window.Capacitor`) into the page **before** our code
+runs, using `WebViewCompat.addDocumentStartJavaScript` when the WebView supports it (current
+Android System WebView does). Installed plugins appear on `Capacitor.Plugins` in native builds.
+`platform.js` only trusts that object when `TARGET` is `'app'`, so a script on the website can't
+switch the website into "app mode".
+
+*Known limit:* on a very old WebView without that feature, Capacitor falls back to splicing an
+**inline** script into `index.html`, which Murmur's CSP (`script-src 'self'`) blocks — plugins
+would then be missing. We keep the strict CSP; device check 1 below confirms the bridge loads.
+
+### Security choices in `capacitor.config.json`
+
+* No `server.url` — the app never loads its code from a website (whoever controls that site
+  would control every native plugin).
+* No `allowNavigation` — no other origin gets the bridge.
+* `loggingBehavior: "none"` — Capacitor's call logging can include call arguments (file
+  names, base64 backup data) in logcat. Turn it on locally only while debugging.
+* `webContentsDebuggingEnabled` unset — Capacitor allows `chrome://inspect` in debug builds only.
+
+### What `android-prepare.mjs` changes, and why
+
+* `android:allowBackup="false"` and `data_extraction_rules.xml` excluding everything: by
+  default Android copies app data to Google Drive and onto a new phone during setup. Murmur's
+  promise is that nothing is stored in anyone's cloud. Moving phones stays Murmur's own job
+  (backup file, online login, Move to phone).
+* Permissions for existing features, each asked the first time it's used: camera (QR, video
+  calls), microphone (voice notes, calls), audio settings (calls), location (share location).
+* Camera **not required**, so Google Play doesn't hide Murmur from phones without one.
+* It refuses — changing nothing — if the project doesn't look like Capacitor's template.
+
+Not added yet (later milestones, each needs its own review): notifications, foreground services,
+`MANAGE_OWN_CALLS`, `USE_FULL_SCREEN_INTENT`, Firebase.
+
+## Open decision: the relay must accept the app
+
+The relay accepts only `https://murmur.princeisgenius.com` (`ALLOWED_ORIGINS` in
+`relay/wrangler.jsonc`). Inside the app the origin is **`https://localhost`**, so the relay will
+answer *403 origin not allowed*: internet mode (online messages, invite links, online backup,
+login, device list) won't work in the app until `https://localhost` is allowed.
+
+Nearby features (pairing by code/QR on the same Wi-Fi, local chat and calls) don't use the relay.
+
+Options, each needing your approval: a **staging relay** that allows `https://localhost`
+(recommended first), then the same one-line change to production. The origin check only stops
+other websites from using the relay; it was never what protects messages (they're end-to-end
+encrypted), so allowing `https://localhost` adds little risk.
+
+## Building on your PC (Windows, PowerShell)
+
+Once, after installing Node 22+, Git and Android Studio (SDK 36), in the `murmur` folder:
+
+```powershell
+npm install
+npm test
+npm run build:app
+npx cap add android
+npm run android:prepare
+npx cap sync android
+npx cap open android
+```
+
+After changing anything in `src/`: `npm run android:sync`, then press Run in Android Studio.
+
+`npm install` creates `package-lock.json` — commit it (it pins the exact plugin versions).
+Commit `android/` too, **except** what `.gitignore` excludes (build output, `local.properties`,
+keys, `google-services.json`).
+
+`com.princeisgenius.murmur` becomes permanent the moment an app is uploaded to Google Play.
+
+## On-device checks (Tecno, debug build)
+
+Open `chrome://inspect` on the PC with the phone connected to watch the app's console.
+
+1. App opens to the welcome screen; console shows **no** CSP errors and
+   `Capacitor.isNativePlatform()` is `true`.
+2. Create an account; lock and unlock.
+3. Pair with the website on another device by code, on the same Wi-Fi; chat both ways.
+4. QR scan: the camera permission prompt appears; scanning works.
+5. Voice note: the microphone permission prompt appears; it records and plays.
+6. Settings → Backups → backup file: the share sheet opens; save it to Files; restore it in
+   the browser on another device.
+7. A received photo: Save → share sheet → saves.
+8. A link in a chat: Murmur's link check, then a Custom Tab.
+9. Share your location: the location prompt appears.
+10. Backup is off (`adb` is in the Android SDK `platform-tools` folder): `adb shell dumpsys package com.princeisgenius.murmur | Select-String ALLOW_BACKUP`
+    prints **nothing**.
+11. Copy invite/code buttons copy to the clipboard.
+12. Internet mode — only after the relay decision above.
+
+## Tests
+
+* `test/unit/platform.test.mjs` — website unchanged; app paths on the real `--target app` build
+  with a stand-in bridge; file-name escape; base64; cache cleanup.
+* `test/unit/app-build.test.mjs` — the app build is the website minus `sw.js`/`_headers`, same
+  CSP; `capacitor.config.json` safety settings.
+* `test/unit/android-prepare.test.mjs` — on a copy of the template manifest; idempotent; refuses safely.
+* e2e "Android app build" — the app's files in Chromium with a stand-in bridge: no service worker,
+  website-address invite links, native share/save/links, chats with a website user.
+* e2e "devices" — after another device (e.g. the app) takes over, the browser copy comes back
+  with the same contacts, chat history and safety number.

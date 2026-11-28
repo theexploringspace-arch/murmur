@@ -4,6 +4,7 @@ dist/
 .DS_Store
 Thumbs.db
 .e2e-update/
+.e2e-app/
 # Android / Capacitor (Milestone 1): never commit build output, local paths, keys or Firebase config
 android/app/build/
 android/build/

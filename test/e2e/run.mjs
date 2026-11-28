@@ -24,14 +24,19 @@ if (!chromium) { console.log('SKIP e2e: playwright not installed (npm i -D playw
 const CHROME = process.env.CHROME_PATH || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
 const PORT = 8765 + Math.floor(Math.random() * 500);
 const ORIGIN = `http://localhost:${PORT}`;
+// The Android app's files (`--target app`), served separately — see the "Android app build" test.
+const APP_PORT = PORT + 600, APP_ORIGIN = `http://localhost:${APP_PORT}`;
 
 // Local relay (same code as production, Node runtime shim) — the app is built to use it.
 const { startRelay } = await import('../../relay/node/server.mjs');
-const relay = await startRelay({ port: 0, origins: [ORIGIN] });
+const relay = await startRelay({ port: 0, origins: [ORIGIN, APP_ORIGIN] });
 const RELAY = relay.url; // http://127.0.0.1:<port>
 execFileSync(process.execPath, [join(root, 'tools/build.mjs'), '--relay', RELAY], { stdio: 'inherit' });
 const server = spawn(process.execPath, [join(root, 'tools/serve.mjs'), '--port', String(PORT)], { stdio: 'pipe' });
 await new Promise((r) => server.stdout.once('data', r));
+execFileSync(process.execPath, [join(root, 'tools/build.mjs'), '--target', 'app', '--relay', RELAY, '--out', join(root, '.e2e-app')], { stdio: 'inherit' });
+const appServer = spawn(process.execPath, [join(root, 'tools/serve.mjs'), '--port', String(APP_PORT), '--dir', '.e2e-app'], { stdio: 'pipe' });
+await new Promise((r) => appServer.stdout.once('data', r));
 
 const leaks = [];
 let strict = false;       // when true, even requests to our own server are blocked + recorded
@@ -783,14 +788,27 @@ test('devices: see where your account is signed in; logging in elsewhere parks t
   const openContact = async (p, name) => { await p.page.waitForSelector(tid(`contact-${name}`), { timeout: 30000 }); await p.page.click(tid(`contact-${name}`)); };
   const devices = async (p) => { await openSetting(p.page, 'devices'); await p.page.waitForSelector(tid('devices-list'), { timeout: 30000 }); };
   const rows = (p) => p.page.$$eval('[data-testid="devices-list"] li', (ls) => ls.map((l) => [l.dataset.state, l.textContent]));
+  // From an open chat: the contact's safety number (then back to the chat).
+  const safety = async (p) => {
+    await p.page.click(tid('contact-info'));
+    const n = await p.page.waitForFunction((s) => /^\d{5}( \d{5}){11}$/.test(document.querySelector(s)?.textContent || '') && document.querySelector(s).textContent, tid('safety-number')).then((x) => x.jsonValue());
+    await p.page.click(tid('back')); return n;
+  };
+  // From the chats list: every contact shown.
+  const contactsOf = (p) => p.page.$$eval('[data-testid^="contact-"]', (es) => es.map((e) => e.dataset.testid).filter((t) => t !== 'contact-info').sort());
   try {
     await onboard(A, 'Alice', PASS); await onboard(B, 'Bob', 'another long passphrase');
     await pairByText(A, B);
     await B.page.waitForSelector(`${tid('conn-state')}[data-online="true"]`);
     await send(B, 'hello phone one'); await logHas(A, 'hello phone one');
+    // Before any device change: what must survive (the browser's account, when the app takes over and gives it back).
+    const safety0 = await safety(A);
+    assert.equal(await safety(B), safety0, 'both sides agree before');
 
     // 1. One phone: it's listed as this phone, created here.
     await A.page.click(tid('back'));
+    const contacts0 = await contactsOf(A);
+    assert.deepEqual(contacts0, ['contact-Bob']);
     await devices(A);
     let r = await rows(A);
     assert.equal(r.length, 1);
@@ -831,6 +849,7 @@ test('devices: see where your account is signed in; logging in elsewhere parks t
     await userReady(D.page); await D.page.fill(tid('unlock-pass'), PASS); await D.page.click(tid('unlock'));
     await openContact(D, 'Bob');
     await logHas(D, 'after the move'); // it waited on the relay for the right phone
+    assert.equal(await safety(D), safety0, 'the second device (the app) shows the same safety number: same identity, no false key-change alarm');
     assert.match(await A.page.textContent(tid('replaced-by')), /Logged in with username \+ passphrase/);
     await shot(A.page, 'd02-replaced');
     await send(B, 'second after the move'); await logHas(D, 'second after the move');
@@ -847,9 +866,18 @@ test('devices: see where your account is signed in; logging in elsewhere parks t
     // 3. Take it back on the first phone: the second gets parked, Bob's messages follow.
     await A.page.click(tid('take-back')); await A.page.click(tid('modal-take'));
     await A.page.waitForSelector(tid('tab-chats'), { timeout: 30000 });
+    // RECOVERABLE: the parked copy comes back whole — same contacts, same chat history, same safety number.
+    await A.page.waitForSelector(tid('contact-Bob'), { timeout: 30000 });
+    assert.deepEqual(await contactsOf(A), contacts0, 'contacts intact after taking the account back');
     await openContact(A, 'Bob');
+    await logHas(A, 'hello phone one'); // history from before the takeover is still there
+    // (Messages the OTHER device received while it was active stay on that device: there is one
+    // active copy at a time and no history sync. Pinned here so a change to that is deliberate.)
+    assert.doesNotMatch(await A.page.textContent(tid('log')), /after the move/, 'history is per device');
     await send(B, 'welcome back phone one');
     await logHas(A, 'welcome back phone one');
+    assert.equal(await safety(A), safety0, 'safety number unchanged after taking it back');
+    assert.equal(await safety(B), safety0, 'and Bob still sees the same number — nothing to re-verify');
     await D.page.waitForSelector(tid('replaced'), { timeout: 30000 });
     assert.match(await D.page.textContent(tid('replaced-by')), /Alice’s Tecno[\s\S]*Took the account back/);
 
@@ -1724,4 +1752,89 @@ test('phase 1: private photos, walkie-talkie, location, SOS and groups (3 people
 });
 
 // Tear everything down so the test process exits by itself (no lingering servers).
-after(() => { server.kill(); relay.server.closeAllConnections?.(); relay.server.close(); });
+after(() => { server.kill(); appServer.kill(); relay.server.closeAllConnections?.(); relay.server.close(); });
+
+// The Android app's own files, in Chromium, with a stand-in for Capacitor's native bridge installed
+// before any page script runs — the way Android installs the real one (addDocumentStartJavaScript).
+// Proves app.js really takes the app paths; the real plugins are checked on the phone (docs/ANDROID.md).
+test('Android app build (stand-in native bridge): no service worker, invite links use the website address, share/save/links go native, talks to website users', { timeout: 240000 }, async () => {
+  const browser = await chromium.launch({ executablePath: CHROME });
+  const B = await profile(browser, 'bob-web'); // an ordinary website user
+  const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], viewport: { width: 400, height: 820 } });
+  await ctx.route('**/*', (route) => {
+    const u = route.request().url();
+    if (u.startsWith(APP_ORIGIN) || u.startsWith(RELAY) || u.startsWith('blob:') || u.startsWith('data:')) return route.continue();
+    leaks.push(`app: ${u}`); return route.abort();
+  });
+  await ctx.addInitScript(() => {
+    window.__native = []; window.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+    const rec = (p, m, ret) => async (o) => { window.__native.push([p, m, o]); return typeof ret === 'function' ? ret(o) : ret; };
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {
+      Share: { share: rec('Share', 'share', {}) },
+      Filesystem: { writeFile: rec('Filesystem', 'writeFile', (o) => ({ uri: `file:///data/user/0/com.princeisgenius.murmur/cache/${o.path}` })), rmdir: rec('Filesystem', 'rmdir', {}) },
+      Browser: { open: rec('Browser', 'open', undefined) },
+    } };
+  });
+  const page = await ctx.newPage(); const errors = [];
+  page.on('pageerror', (e) => errors.push(`app pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket connection to .* failed/i.test(m.text())) errors.push(`app console: ${m.text()}`); });
+  await page.goto(APP_ORIGIN + '/');
+  const A = { ctx, page, errors, name: 'app' };
+  const native = (plugin, method) => page.evaluate(([p, m]) => window.__native.filter((c) => c[0] === p && c[1] === m).map((c) => c[2]), [plugin, method]);
+  let downloads = 0; page.on('download', () => downloads++);
+  try {
+    await onboard(A, 'Alice', 'app build passphrase here'); await onboard(B, 'Bob', 'another long passphrase');
+
+    // 1. No service worker in the app (its files are in the APK); earlier shared copies cleared at start.
+    assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length)), 0, 'no service worker registered');
+    assert.ok((await native('Filesystem', 'rmdir')).some((o) => o.path === 'murmur-share' && o.directory === 'CACHE'));
+
+    // 2. Invite links carry the WEBSITE's address (https://localhost means nothing to a friend), and share natively.
+    await page.waitForFunction(() => /connected to the relay|Far away/.test(document.body.textContent), null, { timeout: 30000 });
+    await page.click(tid('link-invite'));
+    await page.waitForFunction((s) => /#i=/.test(document.querySelector(s)?.value || ''), tid('invite-link'));
+    const link = await page.$eval(tid('invite-link'), (e) => e.value);
+    assert.ok(link.startsWith('https://murmur.princeisgenius.com/#i='), link);
+    await page.click('button.primary:has-text("Share link")');
+    await page.waitForFunction(() => window.__native.some((c) => c[0] === 'Share' && c[1] === 'share'));
+    assert.equal((await native('Share', 'share'))[0].url, link);
+    await page.click(tid('back'));
+
+    // 3. The app user and a website user pair and chat; a link from the website user opens in a Custom Tab.
+    await pairByText(A, B);
+    await send(B, 'look https://example.com/page?x=1');
+    await page.waitForSelector(`${tid('log')} ${tid('link')}`, { timeout: 30000 });
+    await send(A, 'hi from the app');
+    await B.page.waitForFunction(() => /hi from the app/.test(document.querySelector('[data-testid="log"]')?.textContent || ''), null, { timeout: 30000 });
+    await page.click(`${tid('log')} ${tid('link')}`);
+    await page.click(tid('modal-open'));
+    await page.waitForFunction(() => window.__native.some((c) => c[0] === 'Browser'));
+    assert.deepEqual(await native('Browser', 'open'), [{ url: 'https://example.com/page?x=1' }]);
+    assert.equal(ctx.pages().length, 1, 'no new browser tab inside the app');
+
+    // 4. A backup file goes to the native share sheet via a private cache copy — not a (dead) download.
+    await page.click(tid('back')); await openSetting(page, 'backups');
+    await page.click(tid('backup-file'));
+    await page.fill(tid('confirm-pass'), 'app build passphrase here'); await page.click(tid('modal-ok'));
+    await page.waitForFunction(() => window.__native.some((c) => c[0] === 'Share' && c[2]?.files), null, { timeout: 60000 });
+    const [w] = (await native('Filesystem', 'writeFile')).filter((o) => /murmur-backup/.test(o.path));
+    assert.match(w.path, /^murmur-share\/[0-9a-f]{16}\/murmur-backup-\d{4}-\d\d-\d\d\.murmur$/);
+    assert.equal(w.directory, 'CACHE');
+    assert.ok(Buffer.from(w.data, 'base64').length > 1000, 'the sealed backup bytes were written');
+    const shared = (await native('Share', 'share')).find((o) => o.files);
+    assert.deepEqual(shared.files, [`file:///data/user/0/com.princeisgenius.murmur/cache/${w.path}`]);
+    await page.waitForFunction(() => /Backup ready/.test(document.body.textContent));
+    assert.equal(downloads, 0, 'no browser download in the app');
+
+    // 5. Help: says it's the app; no web "check for update" (updates come from the store).
+    await leaveSettings(page); await openSetting(page, 'help');
+    await page.waitForSelector(tid('app-updates'));
+    assert.match(await page.textContent(tid('offline-status')), /Android app/);
+    assert.equal(await page.$(tid('check-update')), null);
+
+    assert.deepEqual(await page.evaluate(() => window.__csp), [], 'strict CSP: nothing blocked');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(B.errors.filter((e) => !/WebSocket connection/.test(e)), []);
+  } catch (e) { console.error('DEBUG', errors, B.errors); throw e; } finally { await browser.close(); }
+});

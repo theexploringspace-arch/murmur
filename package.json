@@ -13,7 +13,19 @@
     "test:e2e": "node --test --test-timeout=600000 \"test/e2e/run.mjs\"",
     "build": "node tools/build.mjs",
     "serve": "node tools/serve.mjs",
-    "check": "npm test && npm run build && npm run test:e2e"
+    "check": "npm test && npm run build && npm run test:e2e",
+    "build:app": "node tools/build.mjs --target app",
+    "android:prepare": "node tools/android-prepare.mjs",
+    "android:sync": "node tools/build.mjs --target app && npx cap sync android"
   },
-  "devDependencies": {}
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/browser": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/share": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0"
+  }
 }

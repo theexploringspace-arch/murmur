@@ -1,0 +1,6 @@
+{
+  "appId": "com.princeisgenius.murmur",
+  "appName": "Murmur",
+  "webDir": "dist-app",
+  "loggingBehavior": "none"
+}
