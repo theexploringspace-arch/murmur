@@ -1,0 +1,13 @@
+# Same bytes on every computer. Git for Windows would otherwise turn LF into CRLF on checkout,
+# which changes the build fingerprint (it hashes the files) and breaks line-based tests.
+* text=auto eol=lf
+# SDP is defined with CRLF line endings; these fixtures must stay byte-exact.
+*.sdp -text
+# Binary files, never touched.
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary
+*.y4m binary
+*.jks binary
+*.keystore binary
