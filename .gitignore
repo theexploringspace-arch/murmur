@@ -16,3 +16,4 @@ android/app/google-services.json
 *.p12
 dist-app/
 .unit-sitecheck/
+android/.idea/
