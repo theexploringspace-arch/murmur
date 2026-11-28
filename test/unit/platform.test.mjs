@@ -27,6 +27,7 @@ function fakeBridge({ cancelShare = false, native = true } = {}) {
       Filesystem: { writeFile: rec('Filesystem', 'writeFile', (o) => ({ uri: `file:///data/user/0/app/cache/${o.path}` })),
         rmdir: rec('Filesystem', 'rmdir', () => { throw new Error('Directory does not exist'); }) },
       Browser: { open: rec('Browser', 'open', undefined) },
+      SystemBars: { setStyle: rec('SystemBars', 'setStyle', undefined) },
     },
   };
   return calls;
@@ -141,4 +142,16 @@ test('app: clearing temporary copies removes only the share folder and never thr
   noBridge();
   await APP.clearShareCache(); // website / no bridge: a no-op
   await assert.rejects(APP.shareFileNative(new Uint8Array([1]), 'a'), /Not running in the Murmur app/);
+});
+
+test('status-bar icons follow the theme in the app (DARK = light icons), and never break anything', async () => {
+  let calls = fakeBridge();
+  APP.setSystemBarsLight(false); APP.setSystemBarsLight(true);
+  assert.deepEqual(calls, [['SystemBars', 'setStyle', { style: 'DARK' }], ['SystemBars', 'setStyle', { style: 'LIGHT' }]]);
+  globalThis.Capacitor.Plugins.SystemBars.setStyle = () => Promise.reject(new Error('not available'));
+  APP.setSystemBarsLight(true); await new Promise((r) => setTimeout(r, 0)); // a rejection is swallowed
+  delete globalThis.Capacitor.Plugins.SystemBars; APP.setSystemBarsLight(true); // missing plugin: no-op
+  calls = fakeBridge(); WEB.setSystemBarsLight(true); // the website: no-op even with a Capacitor global
+  assert.deepEqual(calls, []);
+  noBridge();
 });

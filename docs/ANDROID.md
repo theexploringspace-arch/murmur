@@ -68,6 +68,16 @@ would then be missing. We keep the strict CSP; device check 1 below confirms the
 * Camera **not required**, so Google Play doesn't hide Murmur from phones without one.
 * It refuses — changing nothing — if the project doesn't look like Capacitor's template.
 
+* `MainActivity` calls `EdgeToEdge.enable(this)`: Murmur draws behind the status and navigation bars
+  on every Android version, so they show Murmur's own background in both themes (Android 15+ forces
+  this anyway; on 14 and older the system would paint its own grey strip). The status-bar icons follow
+  the theme through Capacitor's `SystemBars.setStyle` (`platform.js`).
+
+**Safe areas — lesson learned on the device.** The layout uses only `env(safe-area-inset-*)`.
+Capacitor's injected `--safe-area-inset-*` variables report the bar sizes *whether or not* the page
+is behind the bars, so adding them double-counts the bar (a large gap under the status bar on the
+Tecno). The e2e test now fails if that ever comes back.
+
 Not added yet (later milestones, each needs its own review): notifications, foreground services,
 `MANAGE_OWN_CALLS`, `USE_FULL_SCREEN_INTENT`, Firebase.
 

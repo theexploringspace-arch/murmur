@@ -10,12 +10,17 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TEMPLATE = readFileSync(join(root, 'test/fixtures/capacitor-AndroidManifest.xml'), 'utf8');
-function project(manifest = TEMPLATE) {
+// Byte-for-byte the MainActivity.java that `npx cap add android` (Capacitor 8) generated for Murmur.
+const ACTIVITY = readFileSync(join(root, 'test/fixtures/capacitor-MainActivity.java'), 'utf8');
+const ACT = 'app/src/main/java/com/princeisgenius/murmur/MainActivity.java';
+function project(manifest = TEMPLATE, activity = ACTIVITY) {
   const dir = mkdtempSync(join(tmpdir(), 'murmur-android-'));
-  mkdirSync(join(dir, 'app/src/main'), { recursive: true });
+  mkdirSync(join(dir, 'app/src/main/java/com/princeisgenius/murmur'), { recursive: true });
   writeFileSync(join(dir, 'app/src/main/AndroidManifest.xml'), manifest);
+  if (activity !== null) writeFileSync(join(dir, ACT), activity);
   return dir;
 }
+const activityOf = (dir) => readFileSync(join(dir, ACT), 'utf8');
 const run = (dir) => spawnSync(process.execPath, [join(root, 'tools/android-prepare.mjs'), '--dir', dir], { encoding: 'utf8' });
 const manifestOf = (dir) => readFileSync(join(dir, 'app/src/main/AndroidManifest.xml'), 'utf8');
 const rulesOf = (dir) => readFileSync(join(dir, 'app/src/main/res/xml/data_extraction_rules.xml'), 'utf8');
@@ -47,10 +52,21 @@ test('adds exactly the permissions the existing features need, camera optional',
 
 test('running it again changes nothing', () => {
   const d = project(); run(d);
-  const m1 = manifestOf(d), x1 = rulesOf(d);
+  const m1 = manifestOf(d), x1 = rulesOf(d), a1 = activityOf(d);
   const r = run(d);
   assert.equal(r.status, 0); assert.match(r.stdout, /already prepared/);
-  assert.equal(manifestOf(d), m1); assert.equal(rulesOf(d), x1);
+  assert.equal(manifestOf(d), m1); assert.equal(rulesOf(d), x1); assert.equal(activityOf(d), a1);
+});
+
+test('edge-to-edge: the bare MainActivity gains EdgeToEdge.enable after super.onCreate, package kept', () => {
+  const d = project(); const r = run(d);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /MainActivity: edge-to-edge/);
+  const a = activityOf(d);
+  assert.match(a, /^package com\.princeisgenius\.murmur;/);
+  assert.match(a, /import androidx\.activity\.EdgeToEdge;/);
+  assert.match(a, /public class MainActivity extends BridgeActivity \{/);
+  assert.ok(a.indexOf('super.onCreate(savedInstanceState);') < a.indexOf('EdgeToEdge.enable(this);'), 'after the bridge is set up');
+  assert.equal(a.split('EdgeToEdge.enable(this)').length, 2, 'exactly once');
 });
 
 test('refuses — and changes nothing — when the project is not what it expects', () => {
@@ -61,13 +77,17 @@ test('refuses — and changes nothing — when the project is not what it expect
     'a backup-content file': TEMPLATE.replace('android:allowBackup="true"', 'android:allowBackup="true"\n        android:fullBackupContent="@xml/backup"'),
     'camera required': TEMPLATE.replace('</manifest>', '<uses-feature android:name="android.hardware.camera" android:required="true" />\n</manifest>'),
     'no FileProvider': TEMPLATE.replace('androidx.core.content.FileProvider', 'com.example.Other'),
+    'a customised MainActivity': [TEMPLATE, ACTIVITY.replace('{}', '{ /* my code */ }')],
+    'no MainActivity at all': [TEMPLATE, null],
   };
-  for (const [name, manifest] of Object.entries(cases)) {
-    const d = manifest === null ? mkdtempSync(join(tmpdir(), 'murmur-empty-')) : project(manifest);
+  for (const [name, c] of Object.entries(cases)) {
+    const [manifest, activity] = Array.isArray(c) ? c : [c, ACTIVITY];
+    const d = manifest === null ? mkdtempSync(join(tmpdir(), 'murmur-empty-')) : project(manifest, activity);
     const r = run(d);
     assert.equal(r.status, 1, name); assert.match(r.stderr, /android-prepare:/, name);
     if (manifest !== null) {
       assert.equal(manifestOf(d), manifest, `${name}: manifest untouched`);
+      if (activity !== null) assert.equal(activityOf(d), activity, `${name}: MainActivity untouched`);
       assert.ok(!existsSync(join(d, 'app/src/main/res/xml/data_extraction_rules.xml')), `${name}: no rules file written`);
     }
   }

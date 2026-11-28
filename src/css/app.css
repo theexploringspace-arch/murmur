@@ -18,13 +18,11 @@
   --in: #26364b;        /* received bubbles */
   --out: #164e49;       /* sent bubbles (chat colour can override per chat) */
   --out-ink: #ffffff; --out-ink2: #c5d3d2; --out-read: #7cd0ff; --read: #7cd0ff;
-  /* Safe areas (status bar / notch / home indicator). The Android app's WebView reports env(safe-area-inset-*)
-     as 0 while drawing behind the system bars, so Capacitor injects the real values as --safe-area-inset-*
-     (measured on a Tecno, Android 14, WebView 157: env top 0px, injected top 36px). Prefer those; the
-     website never has them, so it keeps using env() exactly as before. */
-  --r: 14px;
-  --safe-b: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
-  --safe-t: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  /* Safe areas (status bar / notch / home indicator) come ONLY from env(). In the Android app, Capacitor
+     either lets the page draw behind the bars (edge-to-edge, WebView 140+: env() is correct) or places the
+     WebView between the bars itself (env() is 0). Its --safe-area-inset-* variables report the bar sizes in
+     BOTH cases, so adding them here double-counts the bar (a big gap under the status bar — seen on a Tecno). */
+  --r: 14px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
 }

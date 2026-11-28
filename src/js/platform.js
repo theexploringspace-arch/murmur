@@ -47,6 +47,16 @@ function asAbort(e) {
   return e;
 }
 
+/**
+ * Android app: Murmur draws behind the status/navigation bars (MainActivity enables edge-to-edge), so
+ * their icons must contrast with Murmur's theme. Capacitor's SystemBars: 'DARK' = light icons for a dark
+ * background, 'LIGHT' = dark icons for a light one. No-op on the website; never throws.
+ */
+export function setSystemBarsLight(isLight) {
+  const B = plugin('SystemBars');
+  if (B?.setStyle) Promise.resolve(B.setStyle({ style: isLight ? 'LIGHT' : 'DARK' })).catch(() => {});
+}
+
 /** Whether a "Share" button for text/links makes sense here. */
 export const canShareText = () => nativeShare() || !!globalThis.navigator?.share;
 

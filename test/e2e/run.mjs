@@ -1780,6 +1780,7 @@ test('Android app build (stand-in native bridge): no service worker, invite link
       Share: { share: rec('Share', 'share', {}) },
       Filesystem: { writeFile: rec('Filesystem', 'writeFile', (o) => ({ uri: `file:///data/user/0/com.princeisgenius.murmur/cache/${o.path}` })), rmdir: rec('Filesystem', 'rmdir', {}) },
       Browser: { open: rec('Browser', 'open', undefined) },
+      SystemBars: { setStyle: rec('SystemBars', 'setStyle', undefined) },
     } };
   });
   const page = await ctx.newPage(); const errors = [];
@@ -1809,12 +1810,20 @@ test('Android app build (stand-in native bridge): no service worker, invite link
 
     // 3. The app user and a website user pair and chat; a link from the website user opens in a Custom Tab.
     await pairByText(A, B);
-    // Layout clears the system bars: the app's header/composer padding is the website's own spacing
-    // PLUS exactly the bar sizes Capacitor reports (the website, with no such values, is unchanged).
-    const pad = (p, sel, side) => p.page.$eval(sel, (e, side) => parseFloat(getComputedStyle(e)[side]), side);
-    assert.equal(await pad(A, 'header.bar', 'paddingTop') - await pad(B, 'header.bar', 'paddingTop'), 36, 'header clears the 36px status bar');
-    assert.equal(await pad(A, '.composer', 'paddingBottom') - await pad(B, '.composer', 'paddingBottom'), 20, 'composer clears the 20px navigation bar');
-    assert.ok(await pad(B, 'header.bar', 'paddingTop') < 10, 'website: no phantom gap (headless env() is 0)');
+    // Capacitor's --safe-area-inset-* report the bar sizes whether or not the page is behind the bars,
+    // so they must NOT be added to the layout (that double-counted the status bar on a real Tecno).
+    // Safe areas come from env() alone: the app's paddings equal the website's here.
+    // (Measured on an element that is on the page: the chat re-renders when the relay status changes,
+    // and a just-removed element reports empty styles.)
+    const pad = (p, sel, side) => p.page.waitForFunction(([sel, side]) => {
+      const e = document.querySelector(sel); const v = e && e.isConnected && parseFloat(getComputedStyle(e)[side]);
+      return Number.isFinite(v) ? v : null;
+    }, [sel, side]).then((h) => h.jsonValue());
+    assert.equal(await pad(A, 'header.bar', 'paddingTop'), await pad(B, 'header.bar', 'paddingTop'), 'no extra gap under the status bar');
+    assert.equal(await pad(A, '.composer', 'paddingBottom'), await pad(B, '.composer', 'paddingBottom'), 'no extra gap under the message bar');
+    assert.equal(await page.getAttribute(tid('compose'), 'placeholder'), 'Message', 'just "Message" (status is in the header)');
+    // Status-bar icons follow the theme: Murmur's default dark theme -> light icons ('DARK').
+    assert.deepEqual((await native('SystemBars', 'setStyle')).at(-1), { style: 'DARK' });
     await send(B, 'look https://example.com/page?x=1');
     await page.waitForSelector(`${tid('log')} ${tid('link')}`, { timeout: 30000 });
     await send(A, 'hi from the app');

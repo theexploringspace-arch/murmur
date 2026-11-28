@@ -1430,7 +1430,8 @@ VIEWS.chat = (id) => {
   let typingSent = false, typingTimer = 0;
   const comp = composer({
     key: id, disabled: !online,
-    placeholder: online ? (live || S.relayOnline ? 'Message' : 'Message · sends when online') : hasRemote(id) ? 'Waiting for their first message…' : 'Reconnect to send',
+    placeholder: online ? 'Message' : // whether it waits to be sent is in the header ("will send later"); a long hint wrapped and was cut off on phones
+       hasRemote(id) ? 'Waiting for their first message…' : 'Reconnect to send',
     onText: async (text, tags) => {
       await sendTextTo(id, text, tags);
       if (typingSent) { S.convs.get(id)?.setTyping(false); typingSent = false; }
@@ -3577,6 +3578,8 @@ function applyTheme(choice = themeChoice()) {
   try { localStorage.setItem(THEME_KEY, v); } catch { /* private mode: still applies for this session */ }
   // The phone's status bar follows the theme too.
   requestAnimationFrame(() => document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#101c2c'));
+  // Android app: Murmur's background is behind the status bar, so its icons must contrast with it.
+  P.setSystemBarsLight(v === 'light' || (v === 'system' && matchMedia('(prefers-color-scheme: light)').matches));
 }
 applyTheme();
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (themeChoice() === 'system') applyTheme('system'); });
