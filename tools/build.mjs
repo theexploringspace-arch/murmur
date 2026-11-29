@@ -36,7 +36,15 @@ mkdirSync(out, { recursive: true });
 // integrity manifest still matches exactly what is served.
 const PROD_RELAY = 'https://relay.princeisgenius.com';
 const relayArg = process.argv.indexOf('--relay');
-const relay = relayArg > 0 ? process.argv[relayArg + 1].replace(/\/$/, '') : null;
+const relay = relayArg > 0 ? String(process.argv[relayArg + 1] ?? '').replace(/\/$/, '') : null;
+// A mistyped relay address would build an app that silently never connects: accept only a bare origin.
+if (relay !== null) {
+  let u = null; try { u = new URL(relay); } catch { /* reported below */ }
+  if (!u || !['https:', 'http:'].includes(u.protocol) || u.origin !== relay) {
+    console.error(`--relay must be just an address like https://murmur-relay-staging.NAME.workers.dev (no path), not: ${relay || '(nothing)'}`);
+    process.exit(2);
+  }
+}
 const WEB_TARGET = "export const TARGET = 'web';";
 const retarget = (r, buf) => {
   let text = buf.toString('utf8');

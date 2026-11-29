@@ -77,3 +77,13 @@ test('capacitor.config.json: app files load from the APK only — no remote serv
   // logcat, which other debugging tools read. Off; turn on locally only while debugging.
   assert.equal(cap.loggingBehavior, 'none');
 });
+
+test('--relay accepts only a bare http(s) address (a typo must not build an app that never connects)', () => {
+  for (const bad of ['murmur-relay-staging.x.workers.dev', 'https://x.workers.dev/v1', 'ftp://x.dev', 'https://x.dev?a=1', '']) {
+    const r = spawnSync(process.execPath, [join(root, 'tools/build.mjs'), '--target', 'app', '--relay', bad, '--out', mkdtempSync(join(tmpdir(), 'x-'))]);
+    assert.equal(r.status, 2, bad); assert.match(String(r.stderr), /--relay must be just an address/, bad);
+  }
+  const o = build('--target', 'app', '--relay', 'https://murmur-relay-staging.someone.workers.dev/');
+  assert.match(read(o, 'js/config.js').toString(), /RELAY_URL = 'https:\/\/murmur-relay-staging\.someone\.workers\.dev'/, 'trailing slash removed');
+  assert.match(read(o, 'index.html').toString(), /wss:\/\/murmur-relay-staging\.someone\.workers\.dev/);
+});

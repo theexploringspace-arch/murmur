@@ -1,0 +1,33 @@
+{
+  // Murmur relay — STAGING, for testing the Android app before production accepts it.
+  // Deploy (from this folder):   npx wrangler deploy --config wrangler.staging.jsonc
+  //
+  // A SEPARATE file on purpose, not an "env" inside wrangler.jsonc: environments inherit some
+  // settings (such as routes), and production's route is the live relay.princeisgenius.com.
+  // This file shares nothing with production:
+  //   • its own Worker name  → its own Durable Objects → its own mailboxes (no production data)
+  //   • no custom domain     → it lives at https://murmur-relay-staging.<your-subdomain>.workers.dev
+  //   • its own rate-limit namespaces (different ids)
+  //   • no TURN secrets      → calls fall back to direct connections only (router.js handles it)
+  // Same code and compatibility date as production, so staging tests exactly what will ship.
+  // test/unit/relay-config.test.mjs checks all of this.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "murmur-relay-staging",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Who may connect:
+  //   https://localhost      — the Android app (Capacitor's address inside the app)
+  //   http://localhost:8080  — the website built for staging and served on your PC (npm run serve)
+  // The origin check only stops OTHER WEBSITES from using the relay in a visitor's browser; messages
+  // are protected by end-to-end encryption, not by this list.
+  "vars": { "ALLOWED_ORIGINS": "https://localhost,http://localhost:8080" },
+  "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
+  "ratelimits": [
+    { "name": "TURN_LIMIT", "namespace_id": "4281", "simple": { "limit": 20, "period": 60 } },
+    { "name": "INBOX_LIMIT", "namespace_id": "4282", "simple": { "limit": 300, "period": 60 } }
+  ],
+  "observability": { "enabled": false }
+}

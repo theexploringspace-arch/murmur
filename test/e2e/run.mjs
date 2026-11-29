@@ -41,8 +41,12 @@ await new Promise((r) => appServer.stdout.once('data', r));
 const leaks = [];
 let strict = false;       // when true, even requests to our own server are blocked + recorded
 const strictHits = [];
-async function profile(browser, name) {
+async function profile(browser, name, { relayGate = false } = {}) {
   const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], viewport: { width: 400, height: 820 } });
+  // relayGate: a switch to make the relay REFUSE this phone's new connections (gate.refuse = true).
+  // Must be installed before the page loads — Playwright swaps the page's WebSocket at load time.
+  const gate = { refuse: false };
+  if (relayGate) await ctx.routeWebSocket((u) => u.href.startsWith(RELAY.replace(/^http/, 'ws')), (ws) => (gate.refuse ? ws.close() : ws.connectToServer()));
   // Network guard: anything not to our local origin is blocked AND recorded.
   await ctx.route('**/*', (route) => {
     const u = route.request().url();
@@ -60,7 +64,7 @@ async function profile(browser, name) {
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
   });
   await page.goto(ORIGIN + '/');
-  return { ctx, page, errors, name };
+  return { ctx, page, errors, name, gate };
 }
 
 const tid = (id) => `[data-testid="${id}"]`;
@@ -1380,7 +1384,7 @@ test('voice & video calls: ring, accept, media flows both ways, mute, hang up, d
 
 test('internet mode: invite link, stranger gating, scam warnings, offline queue, verification', { timeout: 240000 }, async () => {
   const browser = await chromium.launch({ executablePath: CHROME });
-  const C = await profile(browser, 'carol'), D = await profile(browser, 'dave');
+  const C = await profile(browser, 'carol'), D = await profile(browser, 'dave', { relayGate: true });
   try {
     await onboard(C, 'Carol', 'correct horse battery staple');
     await onboard(D, 'Dave', 'tr0ub4dor & 3 bananas');
@@ -1457,11 +1461,21 @@ test('internet mode: invite link, stranger gating, scam warnings, offline queue,
     assert.equal(await D.page.$$eval(`${tid('msg-in')} img`, (x) => x.length), 0);
 
     // Dave loses internet, writes anyway: it waits on his phone, then delivers by itself.
+    // From here the relay refuses every NEW connection from Dave's phone (see profile's relayGate).
+    D.gate.refuse = true;
     await D.ctx.setOffline(true);
     await send(D, 'typed with no signal');
     await D.page.waitForSelector(`${tid('conn-state')}[data-kind="queued"]`, { timeout: 20000 }); // failed send → offline detected
     assert.equal(await D.page.evaluate(() => [...document.querySelectorAll('[data-testid="msg-out"]')].at(-1).querySelector('.status').textContent), '○');
+    assert.match(await D.page.textContent(tid('conn-state')), /^no internet/, 'the phone really has no network');
+    // Back online, but the relay refuses the connection (as the live relay did to the Android app):
+    // the label must not blame the person's internet.
     await D.ctx.setOffline(false);
+    await D.page.waitForFunction((s) => /^server unreachable/.test(document.querySelector(s)?.textContent || ''), tid('conn-state'), { timeout: 20000 });
+    assert.equal(await D.page.getAttribute(tid('conn-state'), 'data-kind'), 'queued');
+    // The relay accepts again: the waiting message goes out by itself.
+    D.gate.refuse = false;
+    await D.page.evaluate(() => dispatchEvent(new Event('online'))); // as when the phone's network changes
     await C.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="msg-in"] .text')].some((e) => e.textContent === 'typed with no signal'), null, { timeout: 40000 });
 
     // Verification after comparing numbers on a "call".

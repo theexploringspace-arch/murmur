@@ -74,7 +74,13 @@ const canChat = (id) => isOnline(id) || (hasRemote(id) && S.remote.canSend(id));
 /** [label, kind] for the connection pill. */
 function linkState(id) {
   if (isOnline(id)) return ['nearby · connected', 'nearby'];
-  if (hasRemote(id)) return S.relayOnline ? ['via internet', 'internet'] : ['no internet · will send later', 'queued'];
+  if (hasRemote(id)) {
+    if (S.relayOnline) return ['via internet', 'internet'];
+    // Say only what we know. navigator.onLine === false is reliable ("no network at all"); otherwise the
+    // phone is online but the relay didn't answer — refused us, is down, or the Wi-Fi has no internet
+    // behind it. (A browser never tells a page WHY a WebSocket failed, so we can't be more specific.)
+    return [navigator.onLine === false ? 'no internet · will send later' : 'server unreachable · will send later', 'queued'];
+  }
   return ['not connected', 'none'];
 }
 const REMOTE_CHUNK = 512 * 1024;      // raw bytes per relay chunk (≈700 KB envelope, under the relay's 1 MiB cap)
@@ -611,7 +617,8 @@ function wireAutoLock() {
     if (document.hidden) return;
     if (S.vault && hiddenAt && Date.now() - hiddenAt > S.settings.autoLockMin * 60000) lock('Locked while you were away');
   });
-  addEventListener('online', () => S.remote?.kick());
+  addEventListener('online', () => { S.remote?.kick(); rerenderIf('home'); rerenderIf('chat'); });
+  addEventListener('offline', () => { rerenderIf('home'); rerenderIf('chat'); }); // the label says why
   // An invite link opened while Murmur is already running.
   addEventListener('hashchange', () => {
     if (!/[#&]i=/.test(location.hash)) return;

@@ -95,6 +95,27 @@ Options, each needing your approval: a **staging relay** that allows `https://lo
 other websites from using the relay; it was never what protects messages (they're end-to-end
 encrypted), so allowing `https://localhost` adds little risk.
 
+## Staging relay (testing internet features in the app)
+
+`relay/wrangler.staging.jsonc` deploys the SAME relay code as a separate Worker,
+`murmur-relay-staging`, at `https://murmur-relay-staging.<your-subdomain>.workers.dev`. It has its own
+mailboxes (Durable Objects), no custom domain, no extra version URLs and no TURN secrets (calls fall back
+to direct connections only). It accepts `https://localhost` (the app) and `http://localhost:8080` (the
+website built for staging and served on your PC). Production is untouched; `relay-config.test.mjs` checks
+that the two configs share nothing and that production's is unchanged.
+
+Testing pairs: the app built with `--relay <staging URL>` talks to the website built with the same
+`--relay` and served by `npm run serve`. The live website uses the live relay, so it can't exchange
+internet messages with a staging app. Invite LINKS open the live website, so use **Open an invite** (paste).
+
+## Known limit: nearby chats when Murmur is in the background
+
+Murmur sends no heartbeat of its own; a nearby link closes only when WebRTC's connectivity checks get no
+answer for about 30 seconds. Likely cause on the Tecno: Android freezes a backgrounded app, so the phone
+stops answering. To be confirmed on the device (background for 10 s vs 60 s). Keeping the link alive needs
+a foreground service, which has Google Play policy implications and needs its own review. Until then the
+relay is the fallback: with internet mode working, nothing waits forever.
+
 ## Building on your PC (Windows, PowerShell)
 
 Once, after installing Node 22+, Git and Android Studio (SDK 36), in the `murmur` folder:
