@@ -819,11 +819,13 @@ const VIEWS = {};
 
 VIEWS.welcome = () => h('main.screen.center',
   h('div.brand', h('div.logo', icon('shield', 44)), h('h1', 'Murmur')),
-  h('p.lede', 'Private messages that never touch the internet.'),
+  h('p.lede', 'Private messages, end-to-end encrypted.'),
   h('ul.points',
-    h('li', h('strong', 'No servers. '), 'Phones connect directly over the same Wi-Fi or a phone hotspot — mobile data can be off.'),
-    h('li', h('strong', 'End-to-end encrypted. '), 'Keys are created on this device and never leave it.'),
-    h('li', h('strong', 'Nothing in the cloud. '), 'No account, no phone number, no backups. What’s here stays here.')),
+    // Every line here must stay TRUE (test/unit/claims.test.mjs): nearby is direct, far away uses the relay,
+    // the relay deletes on delivery or after 30 days (relay/src/inbox.js RETENTION_MS), backups are opt-in.
+    h('li', h('strong', 'Nearby, no internet needed. '), 'On the same Wi-Fi or a hotspot, phones talk directly — mobile data can be off.'),
+    h('li', h('strong', 'Far away, through a sealed relay. '), 'Messages travel encrypted; the relay can’t read them, and holds them only until they’re delivered (30 days at most).'),
+    h('li', h('strong', 'No phone number. '), 'Just a username you choose. Backups are optional and locked with your passphrase before they leave your phone.')),
   h('button.primary.big', { onclick: () => go('create'), 'data-testid': 'get-started', autofocus: true }, 'Get started'),
   h('button.link', { onclick: () => go('restore'), 'data-testid': 'have-account' }, 'I already have an account'));
 

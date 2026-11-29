@@ -1,7 +1,7 @@
 {
   "name": "Murmur — offline private messenger",
   "short_name": "Murmur",
-  "description": "End-to-end encrypted messaging over local Wi-Fi or a hotspot. No servers, no cloud.",
+  "description": "End-to-end encrypted messaging: direct over Wi-Fi nearby, through an encrypted relay far away. No phone number.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
