@@ -967,7 +967,10 @@ function header(title, { back, actions = [], lead = null, onTitle = null, sub = 
 }
 
 VIEWS.home = () => {
-  const list = [...S.contacts.values()].sort((a, b) => (isOnline(b.id) - isOnline(a.id)) || displayName(a).localeCompare(displayName(b)));
+  // Newest conversation first, like every messenger; automatic notices (link renewed…) don't count.
+  // Contacts with no messages go last, alphabetically.
+  const lastActive = (id) => { const l = S.chats.get(id) || []; for (let i = l.length - 1; i >= 0; i--) if (!l[i].system) return l[i].ts || 0; return 0; };
+  const list = [...S.contacts.values()].sort((a, b) => (lastActive(b.id) - lastActive(a.id)) || displayName(a).localeCompare(displayName(b)));
   return h('div.screen.full.tabbed',
     header('Murmur', {
       actions: [

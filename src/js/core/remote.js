@@ -37,7 +37,11 @@ export class Remote {
    *          wsFactory?:(url:string)=>WebSocket, fetchImpl?:typeof fetch, now?:()=>number}} o
    */
   constructor(o) {
-    Object.assign(this, { wsFactory: (u) => new WebSocket(u), fetchImpl: (...a) => fetch(...a), now: () => Date.now() }, o);
+    // connectTimeout: a connection that isn't fully up (relay said "synced") by then is abandoned and
+    //   retried — a phone switching networks, or a frozen app, can leave an attempt hanging for minutes
+    //   without any error. probeTimeout: on kick(), an "online" socket must answer a ping this fast.
+    Object.assign(this, { wsFactory: (u) => new WebSocket(u), fetchImpl: (...a) => fetch(...a), now: () => Date.now(),
+      connectTimeout: 10_000, probeTimeout: 5_000 }, o);
     this.relayUrl = o.relayUrl.replace(/\/$/, '');
     this.listeners = {}; this.ws = null; this.online = false; this.stopped = true; this.backoff = 1000;
     this.q = Promise.resolve(); this.tagCache = new Map();
@@ -102,12 +106,28 @@ export class Remote {
     this.stopped = false; this.#connect();
   }
   stop() {
-    this.stopped = true; clearTimeout(this.retryT); clearInterval(this.pingT);
+    this.stopped = true; clearTimeout(this.retryT); clearTimeout(this.connT); clearInterval(this.pingT);
     try { this.ws?.close(1000, 'bye'); } catch {}
     this.ws = null; this.#setOnline(false);
   }
-  /** Reconnect right away (e.g. the app came back to the foreground). */
-  kick() { if (this.stopped || this.online || (this.ws && this.ws.readyState <= 1)) return; clearTimeout(this.retryT); this.backoff = 1000; this.#connect(); }
+  /**
+   * The app came back to the foreground, or the network changed: make sure we're really connected.
+   * An "online" socket may be a zombie — Android freezes a backgrounded app and the relay drops it
+   * meanwhile — so it must answer a ping quickly or be replaced. A socket still connecting is left to
+   * connectTimeout; with no socket at all, reconnect right away instead of waiting for the backoff.
+   */
+  kick() {
+    if (this.stopped) return;
+    const ws = this.ws;
+    if (ws && ws.readyState === 1 && this.online) {
+      const sent = Date.now();
+      try { ws.send('ping'); } catch { return this.#drop(ws); }
+      setTimeout(() => { if (this.ws === ws && (this.lastPong || 0) < sent) this.#drop(ws); }, this.probeTimeout);
+      return;
+    }
+    if (ws && ws.readyState <= 1) return;
+    clearTimeout(this.retryT); this.backoff = 1000; this.#connect();
+  }
   #setOnline(v) { if (this.online !== v) { this.online = v; this.emit('status', v); } }
   #connect() {
     if (this.stopped) return;
@@ -115,6 +135,9 @@ export class Remote {
     let ws;
     try { ws = this.wsFactory(url); } catch { return this.#retry(); }
     this.ws = ws; ws.binaryType = 'arraybuffer';
+    // Not fully up in time (no "synced" from the relay): give up on this attempt and retry.
+    clearTimeout(this.connT);
+    this.connT = setTimeout(() => { if (this.ws === ws && !this.online) this.#drop(ws); }, this.connectTimeout);
     ws.onopen = () => { ws.send(JSON.stringify({ t: 'auth', secret: toB64u(this.secret) })); };
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {

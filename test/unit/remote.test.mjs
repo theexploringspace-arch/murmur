@@ -161,3 +161,56 @@ test('an outbox written by an older build (one big record) is migrated and still
   await alice.next(() => alice.inbox.some((x) => x.m.text === 'queued by the old version'));
   alice.stop(); bob2.stop();
 });
+
+// ---- recovering the relay connection (found on a real Android phone: after a network change or the
+// app being frozen in the background, it said "server unreachable" for minutes with no error at all).
+const within = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timed out: ${what}`)), ms))]);
+/** A socket that never gets anywhere: never opens, never errors, never closes by itself. */
+const hung = (readyState) => ({ readyState, binaryType: '', send() {}, close() { this.readyState = 3; } });
+
+test('a relay connection that hangs while connecting is abandoned and retried', async () => {
+  const r = await phone('Hang'); const real = r.wsFactory; let made = 0;
+  r.connectTimeout = 300;
+  r.wsFactory = (u) => (++made === 1 ? hung(0) : real(u));
+  r.start();
+  await within(online(r), 5000, 'online after the hung attempt');
+  assert.ok(made >= 2, 'a second attempt replaced the hung one');
+  r.stop();
+});
+
+test('a socket that opens but never hears "synced" from the relay is replaced too', async () => {
+  const r = await phone('Silent'); const real = r.wsFactory; let made = 0;
+  r.connectTimeout = 300;
+  r.wsFactory = (u) => (++made === 1 ? hung(1) : real(u));
+  r.start();
+  await within(online(r), 5000, 'online after the silent socket');
+  assert.ok(made >= 2);
+  r.stop();
+});
+
+test('coming back to the app: an "online" socket that no longer answers is replaced at once', async () => {
+  const r = await phone('Frozen'); const real = r.wsFactory; const made = [];
+  r.probeTimeout = 200;
+  // Each socket can be "frozen": what we send is lost, as when the relay dropped us while Android had
+  // the app frozen and the phone still thinks the connection is open.
+  r.wsFactory = (u) => { const ws = real(u); const send = ws.send.bind(ws); ws.send = (d) => { if (!ws.frozen) send(d); }; made.push(ws); return ws; };
+  r.start(); await online(r);
+  made.at(-1).frozen = true;
+  const wentOffline = new Promise((res) => r.on('status', (v) => !v && res()));
+  r.kick(); // what visibilitychange / 'online' call
+  await within(wentOffline, 2000, 'the frozen socket is noticed (not after the 30 s ping cycle)');
+  await within(online(r), 5000, 'online again on a fresh socket');
+  assert.equal(made.length, 2);
+  r.stop();
+});
+
+test('kick() on a healthy connection keeps it (answers the ping, nothing reconnects)', async () => {
+  const r = await phone('Healthy'); const real = r.wsFactory; let made = 0;
+  r.probeTimeout = 300;
+  r.wsFactory = (u) => { made++; return real(u); };
+  r.start(); await online(r);
+  let dropped = false; r.on('status', (v) => { if (!v) dropped = true; });
+  r.kick(); await new Promise((res) => setTimeout(res, 600));
+  assert.equal(dropped, false); assert.equal(made, 1); assert.equal(r.online, true);
+  r.stop();
+});

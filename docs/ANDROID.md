@@ -116,6 +116,10 @@ stops answering. To be confirmed on the device (background for 10 s vs 60 s). Ke
 a foreground service, which has Google Play policy implications and needs its own review. Until then the
 relay is the fallback: with internet mode working, nothing waits forever.
 
+The relay connection itself recovers quickly too (`remote.js`): an attempt that isn't fully up within
+10 s is abandoned and retried (on the Tecno one hung for minutes, with no error at all, after a network
+change), and coming back to the app proves an "online" socket with a ping (5 s) before trusting it.
+
 ## Building on your PC (Windows, PowerShell)
 
 Once, after installing Node 22+, Git and Android Studio (SDK 36), in the `murmur` folder:

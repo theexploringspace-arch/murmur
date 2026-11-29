@@ -1543,6 +1543,12 @@ test('phase 1: private photos, walkie-talkie, location, SOS and groups (3 people
       await P.Carol.page.waitForSelector(tid(`contact-${n}`), { timeout: 20000 });
       await P.Carol.page.click(tid(`contact-${n}`)); await P.Carol.page.click(tid('accept-request')); await P.Carol.page.click(tid('back'));
     }
+    // Chats list: newest conversation first (not alphabetical). Emma writes; Dave hasn't — Emma on top.
+    await P.Emma.page.click(tid('contact-Carol')); await send(P.Emma, 'are you free later?');
+    await P.Carol.page.waitForSelector(`${tid('contact-Emma')} .badge`, { timeout: 20000 });
+    const order = () => P.Carol.page.$$eval('ul.contacts [data-testid^="contact-"]', (es) => es.map((e) => e.dataset.testid));
+    assert.deepEqual(await order(), ['contact-Emma', 'contact-Dave'], 'the newest chat is first');
+    await P.Emma.page.click(tid('back'));
 
     // --- photo privacy: GPS/camera data never leaves Carol's phone ---
     await P.Carol.page.click(tid('contact-Dave'));
