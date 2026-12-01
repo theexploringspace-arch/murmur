@@ -27,6 +27,7 @@ import * as BK from './core/backup.js';
 import { readBox, writeBox, gateBox, PinError } from './core/relaybox.js';
 import * as DEV from './core/devices.js';
 import { Call, readSignal, callDecision, callButtons, formatDuration } from './core/call.js';
+import { readNear, shouldOffer, shouldAnswer, keepOwnOffer, RelinkGate, OFFER_TTL_MS, LINK_TIMEOUT_MS } from './core/relink.js';
 import { canEdit, canDeleteForEveryone, minutesLeft, acceptChange, EDIT_WINDOW, DELETE_WINDOW } from './core/edits.js';
 import { normalizeUsername, usernameProblem, makeLogin, checkLogin, profileFor, readProfile, LOGIN_KEY, MAX_PIC } from './core/profile.js';
 import { BUBBLES, WALLS, cleanLook, effectiveLook, bubbleVars, inkOn } from './core/color.js';
@@ -302,7 +303,7 @@ async function startRemote() {
   await r.load();
   r.beforeDrop = accountMovedHere;
   S.remote = r;
-  r.on('status', (v) => { S.relayOnline = v; if (v) { syncProfiles(); sendPendingMoveAck(); } rerenderIf('home'); rerenderIf('chat'); rerenderIf('settings'); })
+  r.on('status', (v) => { S.relayOnline = v; if (v) { syncProfiles(); sendPendingMoveAck(); relinkAll(); } rerenderIf('home'); rerenderIf('chat'); rerenderIf('settings'); })
     .on('message', (cid, m) => onRemoteMessage(cid, m).catch((e) => console.warn(e)))
     .on('joined', (j) => onRemoteJoined(j).catch((e) => console.warn(e)))
     .on('sent', (cid, mid) => setMsgStatus(cid, mid, 'sent'))
@@ -452,6 +453,8 @@ async function renameThisDevice() {
 // While the app is open and visible, look every couple of minutes (reading is free; see devices.js).
 setInterval(() => { if (S.vault && document.visibilityState === 'visible') syncDevices().catch(() => {}); }, DEV.CHECK_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.vault) syncDevices().catch(() => {}); });
+// Back on screen: get dropped nearby chats back (core/relink.js). Off-screen, nothing is tried.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') relinkAll(); });
 
 function setMsgStatus(cid, mid, status) {
   const m = (S.chats.get(cid) || []).find((x) => x.id === mid && x.dir === 'out');
@@ -514,6 +517,7 @@ async function onRemoteMessage(cid, m) {
       S.remote.send(cid, { t: 'ack', id: m.id }).catch(() => {});
       break;
     case 'ack': markDelivered(cid, String(m.id)); break;
+    case 'near': onNear(cid, m).catch((e) => console.warn('re-link:', e.message)); break;
     case 'file': {
       if (!(m.size >= 0 && m.size <= MAX_FILE) || !(m.chunks >= 1 && m.chunks <= Math.ceil(MAX_FILE / REMOTE_CHUNK_MIN) + 1)) return;
       const key = `${cid}:${m.id}`;
@@ -757,16 +761,23 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 const isOpenChat = (key) => (S.view === 'chat' && S.viewArgs[0] === key) || (S.view === 'group' && `g:${S.viewArgs[0]}` === key);
 
 /** Called once a Conversation is connected: bind it to a (possibly new) contact. */
-async function adoptConversation(conv) {
+/**
+ * Make a live nearby link the chat's connection.
+ * @param {{inPerson?: boolean}} o inPerson: the link came from scanning codes face to face. A re-link
+ *   through the relay (relink.js) is NOT in person: it must never mark the contact verified.
+ */
+async function adoptConversation(conv, { inPerson = true } = {}) {
   const pub = conv.peer.publicRaw;
   const id = await contactId(pub);
   let c = S.contacts.get(id);
   if (!c) {
+    if (!inPerson) { conv.close('unknown contact'); return null; } // re-link is only ever with known contacts
     c = { id, pub: toB64u(pub), name: conv.peer.name, alias: '', addedAt: Date.now(), keepHistory: true, ttl: 0 };
     S.contacts.set(id, c);
   }
   // Scanning each other's codes face to face IS verification.
-  c.verified = true; c.request = false; delete c.lookalike; delete c.lookalikeUser;
+  if (inPerson) { c.verified = true; c.request = false; delete c.lookalike; delete c.lookalikeUser; }
+  c.lastNearbyAt = Date.now(); // re-link tries automatically only with people you were recently nearby
   await persistContacts();
   const old = S.convs.get(id);
   if (old && old !== conv) old.close('replaced by new connection');
@@ -786,8 +797,11 @@ async function adoptConversation(conv) {
     .on('error', (e) => toast(e.message, 'error', 6000))
     .on('closed', (why) => {
       if (S.convs.get(id) === conv) S.convs.delete(id);
+      c.lastNearbyAt = Date.now(); if (S.vault) persistContacts().catch(() => {});
       if (S.vault) { rerenderIf('chat', () => S.viewArgs[0] === id); rerenderIf('home'); }
       if (why === 'peer left' || why === 'channel closed' || why === 'failed') toast(hasRemote(id) ? `${displayName(c)} left the Wi-Fi — messages now go via internet` : `${displayName(c)} disconnected`);
+      // The link just dropped by itself (their phone froze, Wi-Fi blipped): try to get it back.
+      if (why === 'channel closed' || why === 'failed') setTimeout(() => { if (S.vault && !document.hidden) tryRelink(id).catch(() => {}); }, RELINK_AFTER_DROP_MS);
     });
   syncProfiles([id]);
   // Set up the internet link through this face-to-face session (the inviter starts it).
@@ -797,6 +811,120 @@ async function adoptConversation(conv) {
     else conv.sendControl({ t: 'r-need' }).catch(() => {});
   }
   return id;
+}
+
+// ---- nearby re-link without codes (core/relink.js, docs/NEARBY-RELINK.md) ----
+// A dropped nearby chat comes back by itself: the two phones swap a WebRTC offer/answer as
+// end-to-end-encrypted relay messages, then connect directly over the shared Wi-Fi.
+const RELINK = new RelinkGate();
+const RELINK_AFTER_DROP_MS = 10_000;
+/** cid → { id, conv, timer, fu, settle } — the one re-link in flight with that contact. */
+const relinkPending = new Map();
+const relinkOn = () => S.settings.nearbyAuto !== false;
+const relinkReady = (cid) => hasRemote(cid) && S.remote.canSend(cid);
+
+function relinkFinish(cid, p, outcome) {
+  clearTimeout(p.timer);
+  if (relinkPending.get(cid) === p) relinkPending.delete(cid);
+  RELINK.done(cid, { ok: outcome === 'connected' });
+  if (outcome !== 'connected' && p.conv.state !== 'closed') p.conv.close(`re-link ${outcome}`);
+  p.settle?.(outcome);
+}
+
+/**
+ * Offer a re-link to one contact. → Promise of 'connected' | 'failed' | the reason it didn't start.
+ * @param {{manual?: boolean, followUp?: boolean}} o manual: the "Reconnect" button (ignores the
+ *   setting, the 12-hour rule and the spacing). followUp: our one retry after answering a stale offer.
+ */
+async function tryRelink(cid, { manual = false, followUp = false } = {}) {
+  const c = S.contacts.get(cid);
+  const why = shouldOffer(c, { hasRemote: relinkReady(cid), linked: isOnline(cid), enabled: relinkOn(), manual });
+  if (why !== true) return why;
+  if (!RELINK.canStart(cid, { manual: manual || followUp })) return 'busy';
+  if (!S.relayOnline) return 'relay offline'; // the offer would only wait on this phone and go stale
+  RELINK.start(cid);
+  const conv = new Conversation({ identity: S.vault.identity, name: S.profile.name });
+  const p = { id: newId(), conv, fu: followUp };
+  const done = new Promise((r) => { p.settle = r; });
+  relinkPending.set(cid, p);
+  // Their answer must arrive in time for the link to open; after that, give up quietly.
+  p.timer = setTimeout(() => relinkFinish(cid, p, 'failed'), LINK_TIMEOUT_MS + 10_000);
+  try {
+    const sdp = await conv.startRelink({ publicRaw: fromB64u(c.pub), name: c.name });
+    if (relinkPending.get(cid) !== p) return 'cancelled';
+    await S.remote.send(cid, { t: 'near', id: p.id, k: 'offer', sdp: toB64u(sdp), exp: Date.now() + OFFER_TTL_MS, ...(followUp ? { fu: true } : {}) });
+  } catch { relinkFinish(cid, p, 'failed'); }
+  return done;
+}
+
+/** Try every contact we were recently nearby with (relay just came online, or Murmur is back on screen). */
+function relinkAll() {
+  if (!S.vault || !S.remote || document.hidden || !relinkOn()) return;
+  for (const c of S.contacts.values()) if (!isOnline(c.id) && !relinkPending.has(c.id)) tryRelink(c.id).catch(() => {});
+}
+
+/** We became the connected side of a re-link. */
+async function relinked(cid, conv) {
+  if (!S.vault) { conv.close('locked'); return; } // Murmur was locked meanwhile
+  if (isOnline(cid)) { conv.close('already nearby'); return; } // scanning codes won the race: keep that link
+  if (!(await adoptConversation(conv, { inPerson: false }))) return;
+  // Code pairing navigates to the chat; a re-link happens in the background, so redraw what's open.
+  rerenderIf('chat', () => S.viewArgs[0] === cid); rerenderIf('home');
+  toast(`Back on the same Wi-Fi as ${displayName(S.contacts.get(cid))} — nearby again`, 'success');
+}
+
+async function onNear(cid, raw) {
+  const m = readNear(raw);
+  if (!m || !S.vault) return;
+  const c = S.contacts.get(cid);
+  const mine = relinkPending.get(cid);
+  if (m.k === 'answer' || m.k === 'decline') {
+    if (!mine || mine.id !== m.id) {
+      // An answer to an offer we already gave up on (their phone was frozen and answered late):
+      // say so at once, so they stop waiting and offer afresh.
+      if (m.k === 'answer' && c && !c.request) S.remote.send(cid, { t: 'near', id: m.id, k: 'decline' }).catch(() => {});
+      return;
+    }
+    if (m.k === 'decline') {
+      relinkFinish(cid, mine, 'failed');
+      if (mine.conv.role === 'answerer' && !mine.fu) tryRelink(cid, { followUp: true }).catch(() => {});
+      return;
+    }
+    if (mine.conv.role !== 'offerer') return;
+    clearTimeout(mine.timer);
+    try { await mine.conv.finishRelink(m.sdp); await relinked(cid, mine.conv); relinkFinish(cid, mine, 'connected'); }
+    catch { relinkFinish(cid, mine, 'failed'); }
+    return;
+  }
+  // An offer.
+  if (mine) {
+    if (mine.conv.role === 'offerer' && keepOwnOffer(S.myCid, cid)) return; // both offered: ours wins, they answer it
+    relinkFinish(cid, mine, 'superseded');
+  }
+  const why = shouldAnswer(c, { hasRemote: relinkReady(cid), linked: isOnline(cid), enabled: relinkOn() });
+  if (why !== true) {
+    if (c && !c.request) S.remote.send(cid, { t: 'near', id: m.id, k: 'decline' }).catch(() => {}); // never answer strangers at all
+    return;
+  }
+  RELINK.start(cid);
+  const conv = new Conversation({ identity: S.vault.identity, name: S.profile.name });
+  const p = { id: m.id, conv, fu: !!raw.fu };
+  relinkPending.set(cid, p);
+  p.timer = setTimeout(() => relinkFinish(cid, p, 'failed'), LINK_TIMEOUT_MS + 5_000);
+  try {
+    const sdp = await conv.answerRelink(m.sdp, { publicRaw: fromB64u(c.pub), name: c.name });
+    await S.remote.send(cid, { t: 'near', id: m.id, k: 'answer', sdp: toB64u(sdp) });
+    await conv.connected;
+    if (relinkPending.get(cid) !== p) return;
+    await relinked(cid, conv);
+    relinkFinish(cid, p, 'connected');
+  } catch {
+    if (relinkPending.get(cid) !== p) return;
+    relinkFinish(cid, p, 'failed');
+    // We answered but it didn't open — perhaps their offer was stale. Offer once ourselves
+    // (never in reply to a follow-up: that is what stops two phones on different networks ping-ponging).
+    if (!p.fu) tryRelink(cid, { followUp: true }).catch(() => {});
+  }
 }
 
 /** Warn if a NEW identity claims a name we already know (possible impersonation). */
@@ -1490,6 +1618,12 @@ VIEWS.chat = (id) => {
       // Already reachable over the internet: one slim line, so the chat keeps the screen.
       ? h('div.reconnect.slim', { 'data-testid': 'nearby-card' },
         h('span.slimtext', { title: 'Same Wi-Fi or hotspot? Connect directly — no internet needed' }, icon('qr', 15), ' Nearby'),
+        S.relayOnline ? h('button.chip', { 'data-testid': 'relink', title: 'Both on the same Wi-Fi with Murmur open? Reconnect directly, no codes', onclick: async (e) => {
+          const btn = e.currentTarget; btn.disabled = true; toast('Reconnecting nearby…');
+          const r = await tryRelink(id, { manual: true }).finally(() => { btn.disabled = false; });
+          if (r !== 'connected') toast(r === 'busy' ? 'Already trying — one moment' : `Couldn’t reach ${displayName(c)} on this Wi-Fi. Are you both on the same network with Murmur open? (Or use Show code / Scan.)`, 'error', 6000);
+          rerenderIf('chat', () => S.viewArgs[0] === id);
+        } }, 'Reconnect') : null,
         h('button.chip', { onclick: () => go('invite', id), 'data-testid': 'reconnect-invite' }, 'Show code'),
         h('button.chip', { onclick: () => go('join', id), 'data-testid': 'reconnect-join' }, 'Scan'),
         h('button.icon.small.dismiss', { type: 'button', 'aria-label': 'Hide this', title: 'Hide — it’s also in contact info', 'data-testid': 'nearby-dismiss',
@@ -3721,7 +3855,7 @@ const SETTINGS_PAGES = [
   { id: 'backups', icon: 'cloud', title: 'Backups & new phone', sub: () => 'Backup file, online backup, move to a new phone',
     words: 'backup restore move transfer new phone online cloud file export' },
   { id: 'internet', icon: 'globe', title: 'Internet mode', sub: () => (S.remote ? (S.relayOnline ? 'On · connected' : 'On · relay unreachable') : 'Off · nearby only'),
-    words: 'internet relay far away online offline nearby wifi hotspot' },
+    words: 'internet relay far away online offline nearby wifi hotspot reconnect automatically' },
   { id: 'help', icon: 'help', title: 'Help & about', sub: () => `Murmur ${APP_VERSION} · how it protects you`,
     words: 'help about version update fingerprint build protect security how works' },
 ];
@@ -3841,6 +3975,10 @@ const SETTINGS_PAGE = {
     return [
       h('p', { 'data-testid': 'internet-status' }, S.remote ? (S.relayOnline ? 'On — connected to the relay' : 'On — relay not reachable right now (messages wait safely on this phone)') : 'Off — nearby (same Wi-Fi) only'),
       h('p.hint', 'Lets you reach contacts who are far away. Messages are end-to-end encrypted before they leave this phone; the relay only stores unreadable data, deletes it once delivered, and erases anything unclaimed after 30 days. The relay can see when you are online and your IP address.'),
+      h('label.toggle', h('input', { type: 'checkbox', checked: relinkOn(), 'data-testid': 'nearby-auto', onchange: async (e) => {
+        S.settings.nearbyAuto = e.target.checked; await S.vault.putRecord('settings', S.settings);
+      } }), ' Reconnect nearby chats automatically'),
+      h('p.hint', 'When a nearby chat drops — for example after you switch apps — Murmur gets it back by itself as soon as you’re both in Murmur on the same Wi-Fi again, no codes. The relay only carries the encrypted request. Only your local Wi-Fi address is shared, and only with that contact — the same as any nearby chat. Works with contacts you were nearby with in the last 12 hours; the Reconnect button in a chat works any time.'),
       h('button', { 'data-testid': 'toggle-internet', onclick: async () => {
         S.settings.internet = !S.remote ? true : false;
         await S.vault.putRecord('settings', S.settings);

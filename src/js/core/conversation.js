@@ -14,11 +14,14 @@
 //   file   {id, ts, name, mime, size, sha, chunks, ttl} then chunk {id, i, d}
 //   bye    {}                              — polite disconnect
 //   r-invite {b} / r-join {j, f}           — set up the internet (relay) link while face to face
+//
+// Re-link (no codes): startRelink → [relay] → answerRelink → [relay] → finishRelink. See relink.js.
 
 import { PeerLink } from './transport.js';
 import { SecureSession } from './session.js';
 import { createPairingCode, parsePairingCode, PairingError, MAX_AGE_S } from './pairing.js';
-import { sdpFingerprint } from './sdp.js';
+import { sdpFingerprint, compactSdp, expandSdp } from './sdp.js';
+import { localCandidatesOnly, LINK_TIMEOUT_MS } from './relink.js';
 import { toB64u, fromB64u, random, toHex, equal } from './bytes.js';
 import { sha256 } from './crypto.js';
 import { msgMeta } from './meta.js';
@@ -31,6 +34,13 @@ const HANDSHAKE_TIMEOUT = 15000;
 export const APP_VERSION = '1.0.0';
 
 export const newId = () => toHex(random(8));
+
+/** Their SDP with only local-network candidates; throws if none are left (relink.js). */
+function localOnly(sdp) {
+  const r = localCandidatesOnly(sdp);
+  if (!r.kept) throw new PairingError('They are not on a local network');
+  return r.sdp;
+}
 /** Message types handled by the app layer (location, SOS, groups); everything else unknown is ignored. */
 export const APP_TYPES = new Set(['loc', 'sos', 'ginv', 'gmsg', 'gleave', 'edit', 'del', 'profile', 'call', 'read', 'status', 'status-del', 'status-seen', 'status-got']);
 /** Optional file tags: which group a file belongs to, whether it is a voice clip, reply/forward (meta.js). */
@@ -98,6 +108,45 @@ export class Conversation {
     });
     this.connected.catch(() => {});
     return { reply, peer: this.peer };
+  }
+
+  // ---------- re-link without codes (relink.js, docs/NEARBY-RELINK.md) ----------
+  // Same PeerLink and the same #secure() handshake as pairing. Instead of signed pairing codes, the
+  // compact SDPs travel as end-to-end-encrypted relay messages, and the contact's identity key comes
+  // from the contact record — the handshake then proves the other phone holds that key.
+  // Only local-network candidates are sent or accepted (see isLocalAddress).
+
+  /** Offerer step 1 → compact SDP to send, or throws if this phone has no local-network address. */
+  async startRelink(peer) {
+    this.role = 'offerer';
+    this.peer = { publicRaw: peer.publicRaw, name: peer.name };
+    this.localSdp = await this.link.createOffer();
+    const local = localCandidatesOnly(this.localSdp);
+    if (!local.kept) throw new PairingError('Not on a local network');
+    this.state = 'waiting-reply';
+    return compactSdp(local.sdp);
+  }
+
+  /** Offerer step 2: their answer arrived. Resolves when the secure session is up. */
+  async finishRelink(answerCompact) {
+    if (this.state !== 'waiting-reply' || this.role !== 'offerer') throw new PairingError('No re-link is waiting for an answer');
+    const remote = localOnly(expandSdp(answerCompact, 'answer').sdp);
+    await this.link.acceptAnswer({ type: 'answer', sdp: remote });
+    return this.#secure(remote, { failFast: true, timeout: LINK_TIMEOUT_MS, timeoutMessage: 'Not on the same network' });
+  }
+
+  /** Answerer: → compact SDP to send back; the link completes in the background (await .connected). */
+  async answerRelink(offerCompact, peer) {
+    this.role = 'answerer';
+    this.peer = { publicRaw: peer.publicRaw, name: peer.name };
+    const remote = localOnly(expandSdp(offerCompact, 'offer').sdp);
+    this.localSdp = await this.link.acceptOffer({ type: 'offer', sdp: remote });
+    const local = localCandidatesOnly(this.localSdp);
+    if (!local.kept) throw new PairingError('Not on a local network');
+    this.state = 'waiting-connect';
+    this.connected = this.#secure(remote, { timeout: LINK_TIMEOUT_MS, timeoutMessage: 'Not on the same network' });
+    this.connected.catch(() => {});
+    return compactSdp(local.sdp);
   }
 
   #checkPeer(p, expectKey) {

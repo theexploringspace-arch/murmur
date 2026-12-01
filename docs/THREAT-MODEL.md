@@ -197,6 +197,18 @@ who contacts you), an incoming call only rings while Murmur is open on that phon
 | A phone with a wrong clock takes over the account | **No** | Device rows are ordered by the relay's arrival order, not phone clocks |
 | The relay learns your devices | **No** | The device list is a separate sealed mailbox (AES-256-GCM, key derived from your inbox secret): the relay sees sizes and timing, not names or ids, and can't link it to your inbox |
 
+## Nearby re-link (no codes) — added threats
+
+| Threat | Outcome | Why |
+|---|---|---|
+| A stranger on the same Wi-Fi learns who is there | **No** | Nothing is announced on the network. The offer travels end-to-end encrypted through the relay; ICE checks go only to the addresses inside it |
+| A far-away contact learns your public IP address | **No** | Only local-network candidates are sent, and only local ones are accepted (`isLocalAddress`). This matters because Chrome exposes real addresses — including a phone's public IPv6 — once camera permission is granted, which Murmur has for QR scanning |
+| The relay (or its operator) forges or swaps an offer | **No** | Offers ride the Double Ratchet. A swapped SDP would still fail the §4 handshake, which signs both identity keys and both DTLS fingerprints |
+| An old offer is replayed later | **No effect** | `exp` (60 s + 2 min clock allowance), ratchet replay protection, and a stale offer's ICE checks find nobody |
+| Re-link is used to look "verified" | **No** | Only pairing by codes in person sets `verified`; re-link leaves it as it was |
+| Re-link attempts drain the battery or spam the relay | **Bounded** | Only contacts nearby in the last 12 h, one try in flight, ≥ 2 min after a failure, one follow-up at most; nothing runs while Murmur is off-screen |
+| The contact learns your local Wi-Fi address | **Yes, by design** | The same address they see whenever you chat nearby. It reveals nothing beyond your local network |
+
 ## Known limitations (by design)
 
 - **Sign-out is honoured by Murmur, not enforced by a server.** A copy of your account made with your passphrase holds your identity key; a modified app could ignore a sign-out. You still *see* every take-over in Devices. Truly locking such a copy out would need a new identity key (and contacts re-verifying) — not built.

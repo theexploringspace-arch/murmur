@@ -128,9 +128,12 @@ Test whether a host alters the page: `curl.exe -s https://<site>/index.html | Se
 3. Bob's phone now shows a reply code. Alice: **Scan with camera** → point at Bob's screen.
 4. Connected 🔒. Compare the **safety number** (contact ⓘ) if you want to be thorough.
 
-Each new session needs this exchange again. That's inherent to having no server: there is no
-one to tell Alice's phone where Bob's phone is. Contacts are remembered, so a reconnect simply
-recognises them (and refuses a code from a *different* key claiming to be them).
+With no internet at all, each new session needs this exchange again: with no server, nobody can
+tell Alice's phone where Bob's phone is. Contacts are remembered, so a reconnect simply recognises
+them (and refuses a code from a *different* key claiming to be them). When both phones also have
+internet mode, a dropped nearby chat comes back **by itself** once both have Murmur open on the
+same Wi-Fi — the relay carries the encrypted request, nothing is announced on the network
+(docs/NEARBY-RELINK.md). A chat's **Reconnect** button does the same on demand.
 
 ---
 

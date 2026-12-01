@@ -263,6 +263,7 @@ Same transport as §9. Unknown fields are ignored.
 | `del` | `ref, ts, [gid], [fwd]` | same author rule; age ≤ 60 min + 5 min grace. Content wiped (files' blob URLs revoked); "This message was deleted" remains |
 | `profile` | `v, name ≤ 60, [user], [pic], calls{voice,video}` | `v` must not go backwards; `user` matches `^[a-z0-9][a-z0-9_.]{2,19}$`; `pic` is base64url of a **JPEG** (magic bytes checked) ≤ 36 KB (fits one 64 KiB nearby frame); bidi-override characters stripped from `name`. Each contact gets its own version (`calls` is false for a blocked contact); re-sent when it changes or when the contact becomes reachable; never sent to unaccepted invite-link contacts |
 | `call` | `id(16–32 hex), k ∈ {offer, answer, end, decline, busy, unavailable}, [sdp], [video]` | `sdp` starts with `v=0`, ≤ 40 000 chars. An `offer` rings only if `callDecision()` says so (receiver's settings + per-contact block + not a stranger + not busy); otherwise answered `unavailable`/`busy` |
+| `near` | `id(16–32 hex), k ∈ {offer, answer, decline}, [sdp], [exp], [fu]` — **relay only** | `relink.js` `readNear()`: `sdp` is base64url of a §2 compact SDP (≤ 1024 chars); offers need `exp` (sender ms + 60 s) and are dropped once `now > exp + 2 min` or if `exp` is > 3 min ahead. Never accepted over a nearby link (not in `APP_TYPES`) |
 
 **Calls.** Non-trickle ICE: each side gathers for ≤ 3 s, then sends one SDP. The SDP's DTLS
 fingerprint is authenticated by the ratchet, so the media (DTLS-SRTP) is end-to-end between the
@@ -272,6 +273,22 @@ when the relay holds a TURN key. "Hide my IP" sets `iceTransportPolicy: 'relay'`
 calls (never nearby). If TURN is unavailable the person is asked before a direct call. Glare (both
 call at once): the phone with the smaller contact id keeps its call. Ring timeout 45 s; a dropped
 connection gets 10 s to recover.
+
+**Nearby re-link (`near`, `relink.js`, docs/NEARBY-RELINK.md).** Brings back a dropped nearby
+link without codes. The offerer creates the same host-only PeerLink as pairing, keeps **only
+local-network candidates** (`*.local`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
+`fe80::/10`, `fc00::/7` — not CGNAT `100.64/10`, not public) and sends `{k:'offer', sdp, exp}`
+through the relay (ratchet-authenticated). The answerer applies the same filter to what it
+receives and to what it returns, then both run the unchanged §4 handshake with the contact's
+stored identity key as the expected peer; the link must open within 15 s or is dropped silently.
+Who offers: a contact who is accepted, has a relay link, has no live nearby link and was nearby in
+the last 12 h, when the relay comes online, Murmur becomes visible, or a nearby link drops by
+itself (+10 s); plus a manual "Reconnect" (ignores the 12 h rule and the setting). After a failed
+automatic try, the next is ≥ 2 min later; a success resets that. Glare: the smaller contact id
+keeps its offer. An answer to an offer that is no longer pending gets `{k:'decline'}`; an answerer
+whose answer fails or is declined makes **one** offer of its own, marked `fu: true`, and never
+follows up a `fu` offer (no ping-pong). A re-link never marks the contact verified. Setting:
+`settings.nearbyAuto` (default on).
 
 **Relay chunks** are now 512 KiB of file bytes per message (≈ 700 KB envelope, under the relay's
 1 MiB limit); receivers still accept 192 KiB chunks from older senders.

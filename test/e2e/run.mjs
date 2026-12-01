@@ -41,8 +41,10 @@ await new Promise((r) => appServer.stdout.once('data', r));
 const leaks = [];
 let strict = false;       // when true, even requests to our own server are blocked + recorded
 const strictHits = [];
-async function profile(browser, name, { relayGate = false } = {}) {
-  const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], viewport: { width: 400, height: 820 } });
+async function profile(browser, name, { relayGate = false, media = false } = {}) {
+  // media: camera + microphone already allowed, like Murmur on a phone after its first QR scan. Chrome
+  // then offers ALL of the device's addresses to WebRTC (otherwise only the default route's).
+  const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write', ...(media ? ['camera', 'microphone'] : [])], viewport: { width: 400, height: 820 } });
   // relayGate: a switch to make the relay REFUSE this phone's new connections (gate.refuse = true).
   // Must be installed before the page loads — Playwright swaps the page's WebSocket at load time.
   const gate = { refuse: false };
@@ -1878,4 +1880,91 @@ test('Android app build (stand-in native bridge): no service worker, invite link
     assert.deepEqual(errors, []);
     assert.deepEqual(B.errors.filter((e) => !/WebSocket connection/.test(e)), []);
   } catch (e) { console.error('DEBUG', errors, B.errors); throw e; } finally { await browser.close(); }
+});
+
+test('nearby re-link: a dropped nearby chat comes back with no codes; both at once → one link; respects the setting; never marks "verified"', { timeout: 300000 }, async () => {
+  const browser = await chromium.launch({ executablePath: CHROME, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+  const A = await profile(browser, 'alice-relink', { media: true }), B = await profile(browser, 'bob-relink', { media: true });
+  const C = await profile(browser, 'carol-relink', { media: true }), D = await profile(browser, 'dave-relink', { media: true });
+  const PA = 'correct horse battery staple', PB = 'another long passphrase';
+  const kind = (p, k, timeout = 30000) => p.page.waitForSelector(`${tid('conn-state')}[data-kind="${k}"]`, { timeout });
+  const kindNow = (p) => p.page.getAttribute(tid('conn-state'), 'data-kind');
+  const lock = async (p) => { if (await p.page.$(tid('back'))) await p.page.click(tid('back')); await p.page.click(tid('lock')); await p.page.waitForSelector(tid('unlock-pass')); };
+  const unlockTo = async (p, pass, contact) => {
+    await userReady(p.page); await p.page.fill(tid('unlock-pass'), pass); await p.page.click(tid('unlock'));
+    await p.page.click(tid(`contact-${contact}`));
+  };
+  const toastSeen = (p, re) => p.page.waitForFunction((r) => [...document.querySelectorAll('#toasts .toast')].some((t) => new RegExp(r).test(t.textContent)), re, { timeout: 30000 });
+  const count = (p, text) => p.page.$$eval(`${tid('log')} .text`, (els, t) => els.filter((e) => e.textContent === t).length, text);
+  try {
+    await onboard(A, 'Alice', PA); await onboard(B, 'Bob', PB);
+    await pairByText(A, B);
+
+    // 1. Alice goes away (locks Murmur): Bob falls back to the internet…
+    await lock(A);
+    await kind(B, 'internet');
+    // …and when she's back, the nearby chat returns by itself — no codes, no taps.
+    await unlockTo(A, PA, 'Bob');
+    await kind(A, 'nearby'); await kind(B, 'nearby');
+    await toastSeen(A, 'nearby again');
+    await send(A, 'back on the wifi');
+    await B.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="msg-in"] .text')].some((e) => e.textContent === 'back on the wifi'), null, { timeout: 15000 });
+    assert.equal(await kindNow(A), 'nearby', 'the message went over the direct link');
+
+    // 2. Both phones come back at the same moment (both offer): exactly one link, nothing doubled.
+    await lock(A); await kind(B, 'internet'); await lock(B);
+    await Promise.all([unlockTo(A, PA, 'Bob'), unlockTo(B, PB, 'Alice')]);
+    await kind(A, 'nearby'); await kind(B, 'nearby');
+    await send(B, 'one link only');
+    await A.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="msg-in"] .text')].some((e) => e.textContent === 'one link only'), null, { timeout: 15000 });
+    await A.page.waitForTimeout(1500);
+    assert.equal(await count(A, 'one link only'), 1, 'delivered once');
+    assert.equal(await kindNow(A), 'nearby'); assert.equal(await kindNow(B), 'nearby');
+
+    // 3. Bob turns automatic reconnecting off: Alice's phone stays on the internet, and her
+    //    Reconnect button is refused politely.
+    await B.page.click(tid('back')); await openSetting(B.page, 'internet'); await B.page.uncheck(tid('nearby-auto')); await leaveSettings(B.page); await B.page.click(tid('contact-Alice'));
+    await lock(A); await kind(B, 'internet');
+    await unlockTo(A, PA, 'Bob');
+    await kind(A, 'internet');
+    await A.page.waitForTimeout(6000);
+    assert.equal(await kindNow(A), 'internet', 'no re-link while Bob has it off');
+    await A.page.click(tid('relink'));
+    await toastSeen(A, 'Couldn’t reach Bob on this Wi-Fi');
+    assert.equal(await kindNow(A), 'internet');
+    // Back on: they reconnect — by themselves if Bob's relay link refreshes first, otherwise Alice's
+    // Reconnect button works straight away (a manual try never waits out the 2-minute spacing).
+    await B.page.click(tid('back')); await openSetting(B.page, 'internet'); await B.page.check(tid('nearby-auto')); await leaveSettings(B.page); await B.page.click(tid('contact-Alice'));
+    if (await kindNow(A) !== 'nearby') await A.page.click(tid('relink'), { timeout: 5000 }).catch(() => {}); // gone = already reconnected
+    await kind(A, 'nearby'); await kind(B, 'nearby');
+
+    // 4. A contact met only through an invite link (never verified) and re-linked on the same Wi-Fi
+    //    by the button: nearby now, but STILL not verified — a re-link proves nothing about who it is.
+    await onboard(C, 'Carol', PA); await onboard(D, 'Dave', PB);
+    await C.page.waitForFunction(() => /connected to the relay|Far away/.test(document.body.textContent));
+    await C.page.click(tid('link-invite'));
+    await C.page.waitForFunction((s) => /#i=/.test(document.querySelector(s)?.value || ''), tid('invite-link'));
+    const link = await C.page.$eval(tid('invite-link'), (e) => e.value);
+    await C.page.click(tid('back'));
+    await D.page.goto('about:blank'); await D.page.goto(link);
+    await userReady(D.page); await D.page.fill(tid('unlock-pass'), PB); await D.page.click(tid('unlock'));
+    await D.page.click(tid('join-invite'));
+    await D.page.waitForSelector(tid('verify-banner'));
+    await send(D, 'hi carol');
+    await C.page.click(tid('contact-Dave'), { timeout: 20000 });
+    await C.page.click(tid('accept-request'));
+    await C.page.waitForSelector(tid('verify-banner'));
+    await D.page.waitForSelector(tid('relink'), { timeout: 20000 });
+    await D.page.click(tid('relink'));
+    await kind(D, 'nearby'); await kind(C, 'nearby');
+    for (const p of [C, D]) assert.match(await p.page.textContent(tid('verify-banner')), /Not verified/, `${p.name} still unverified`);
+
+    for (const p of [A, B, C, D]) {
+      assert.deepEqual(await p.page.evaluate(() => window.__csp), [], `${p.name}: no CSP violations`);
+      assert.deepEqual(p.errors.filter((e) => !/WebSocket connection/.test(e)), [], `${p.name}: no page errors`);
+    }
+  } catch (e) {
+    for (const p of [A, B, C, D]) console.error('DEBUG', p.name, p.errors, await p.page.evaluate(() => ({ view: document.querySelector('[data-testid="conn-state"]')?.outerHTML, relink: document.querySelector('[data-testid="relink"]')?.outerHTML, hidden: document.hidden, toasts: [...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent) })).catch((x) => x.message));
+    throw e;
+  } finally { await browser.close(); }
 });

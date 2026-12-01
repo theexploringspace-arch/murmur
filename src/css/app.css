@@ -162,7 +162,9 @@ video.cam { width: 100%; height: 100%; object-fit: cover; display: block; }
 .panel.prose p, .panel.prose li { color: var(--fg2); line-height: 1.6; }
 code.safety { display: block; font-size: 1.15rem; letter-spacing: 0.06em; word-spacing: 0.3em; line-height: 1.9; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r); padding: 0.8rem 1rem; text-align: center; }
 
-#toasts { position: fixed; left: 50%; transform: translateX(-50%); top: calc(4rem + var(--safe-t)); display: grid; gap: 0.5rem; z-index: 50; width: min(92vw, 420px); }
+/* Notices are text only, and they sit over the top of the screen (the chat's Nearby bar, header
+   buttons): taps go straight through to what's underneath instead of being swallowed for seconds. */
+#toasts { position: fixed; left: 50%; transform: translateX(-50%); top: calc(4rem + var(--safe-t)); display: grid; gap: 0.5rem; z-index: 50; width: min(92vw, 420px); pointer-events: none; }
 .toast { background: var(--bg3); border: 1px solid var(--line); padding: 0.75rem 1rem; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.35); transition: opacity .3s, transform .3s; }
 .toast.error { border-color: var(--danger); } .toast.success { border-color: var(--ok); }
 .toast.out { opacity: 0; transform: translateY(-8px); }

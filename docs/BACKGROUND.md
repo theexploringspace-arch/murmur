@@ -142,6 +142,7 @@ on a PASS no `nearby: none` comes before `app: back on screen`.
 - Exempting Murmur costs the user a **global** battery setting, which is too much to ask as a default.
 - So the robust fix is option 4: **nearby chats that reconnect by themselves when both phones are
   awake and on the same network**, with no codes to scan again. That works whatever the phone maker does.
+  **Built** as a relay-arranged re-link (no network discovery) — see `docs/NEARBY-RELINK.md`.
 - The prototype (`KeepAlive*`, `NearbyKeepAlive*`, the manifest service and permissions) is **not** in
   `main`, so the app ships without an unused service or notification permission.
 
