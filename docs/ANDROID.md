@@ -32,7 +32,7 @@ framework, no bundler; the encryption, vault and protocol are untouched.
   Custom Tab (**Browser** plugin) after Murmur's usual link check; non-web schemes
   (`javascript:`, `intent:`, `file:`) are refused.
 * **Invite links** — they were built from the page's own address. In the app that is
-  `https://localhost/`, which means nothing on a friend's phone; the app uses `PUBLIC_URL`.
+  `https://app.murmur.princeisgenius.com/`, which means nothing on a friend's phone; the app uses `PUBLIC_URL`.
 * **No service worker** — the app's files are inside the APK and updates come through the
   store, so the web update machinery is switched off (Settings → Help says so).
 
@@ -81,26 +81,34 @@ Tecno). The e2e test now fails if that ever comes back.
 Not added yet (later milestones, each needs its own review): notifications, foreground services,
 `MANAGE_OWN_CALLS`, `USE_FULL_SCREEN_INTENT`, Firebase.
 
-## Open decision: the relay must accept the app
+## The app's own address (origin), and the relay
 
-The relay accepts only `https://murmur.princeisgenius.com` (`ALLOWED_ORIGINS` in
-`relay/wrangler.jsonc`). Inside the app the origin is **`https://localhost`**, so the relay will
-answer *403 origin not allowed*: internet mode (online messages, invite links, online backup,
-login, device list) won't work in the app until `https://localhost` is allowed.
+Inside the app, Murmur's pages live at **`https://app.murmur.princeisgenius.com`**
+(`capacitor.config.json` → `server.hostname`, `androidScheme: https`). Decided 1 Dec 2026, before
+the first Play Store release, because it is **permanent**: the vault is stored per origin, so
+changing it later would leave every user's data behind.
 
-Nearby features (pairing by code/QR on the same Wi-Fi, local chat and calls) don't use the relay.
+- Why not Capacitor's default `https://localhost`: every Capacitor app in the world has that origin,
+  so a relay accepting it accepts all of them. With its own name, the relay's allow-list
+  (`ALLOWED_ORIGINS`) names the website and Murmur's app only.
+- The name is never served on the internet. The app intercepts it and serves its own files, so it
+  must never be a host the app fetches from (website, relay) — a test checks this.
+- `https` makes it a secure context (Web Crypto, camera, location) under any name.
+- What the origin check protects, honestly: it stops **other websites** from using the relay from a
+  visitor's browser (e.g. burning TURN credentials). A native program can send any `Origin` header,
+  so it was never what protects messages — end-to-end encryption and mailbox keys do.
 
-Options, each needing your approval: a **staging relay** that allows `https://localhost`
-(recommended first), then the same one-line change to production. The origin check only stops
-other websites from using the relay; it was never what protects messages (they're end-to-end
-encrypted), so allowing `https://localhost` adds little risk.
+`relay/wrangler.jsonc` (production) and `relay/wrangler.staging.jsonc` both list this origin;
+`test/unit/relay-config.test.mjs` reads it from `capacitor.config.json` so they can't drift apart.
+Changing it again would wipe test installs (the Tecno's test account must be moved or restored once
+after this change).
 
 ## Staging relay (testing internet features in the app)
 
 `relay/wrangler.staging.jsonc` deploys the SAME relay code as a separate Worker,
 `murmur-relay-staging`, at `https://murmur-relay-staging.<your-subdomain>.workers.dev`. It has its own
 mailboxes (Durable Objects), no custom domain, no extra version URLs and no TURN secrets (calls fall back
-to direct connections only). It accepts `https://localhost` (the app) and `http://localhost:8080` (the
+to direct connections only). It accepts `https://app.murmur.princeisgenius.com` (the app) and `http://localhost:8080` (the
 website built for staging and served on your PC). Production is untouched; `relay-config.test.mjs` checks
 that the two configs share nothing and that production's is unchanged.
 

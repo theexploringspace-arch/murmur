@@ -32,7 +32,8 @@ export const USE_SERVICE_WORKER = !IS_APP;
 
 /**
  * Base address for links OTHER people open (invite links). The website uses its own address;
- * inside the app our address is https://localhost/, which means nothing on a friend's phone.
+ * inside the app our address is https://app.murmur.princeisgenius.com/ (capacitor.config.json), which
+ * exists only inside the app and means nothing on a friend's phone.
  */
 export function publicBase(loc = globalThis.location) {
   return IS_APP ? PUBLIC_URL : new URL('./', loc.href).href;

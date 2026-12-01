@@ -13,6 +13,9 @@ const VERSION = '__VERSION__';
 const FILES = __PRECACHE__; // { "./path": "sha256-hex" }
 const CACHE = `murmur-${VERSION}`;
 
+/** './index.html' → './', './privacy/index.html' → './privacy/', anything else unchanged. */
+const folderUrl = (path) => (path.endsWith('/index.html') ? path.slice(0, -'index.html'.length) : path);
+
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // Tell open Murmur pages WHY an install failed, so it is never silent.
@@ -32,10 +35,10 @@ async function precache() {
   {
     const cache = await caches.open(CACHE);
     for (const [path, want] of Object.entries(FILES)) {
-      // Hosts disagree about './index.html': Cloudflare Pages redirects it to './' (pretty URLs),
-      // GitHub Pages and Netlify serve it directly. Every host serves the directory URL './',
-      // so fetch that. Redirects stay forbidden: a redirect we didn't expect is not trusted.
-      const url = path === './index.html' ? './' : path;
+      // Hosts disagree about '…/index.html': Cloudflare Pages redirects it to its folder ('./',
+      // './privacy/'), GitHub Pages and Netlify serve it directly. Every host serves the folder
+      // URL, so fetch that. Redirects stay forbidden: a redirect we didn't expect is not trusted.
+      const url = folderUrl(path);
       const res = await fetch(url, { cache: 'no-store', credentials: 'omit', redirect: 'error' });
       if (!res.ok) throw new Error(`fetch ${path}: ${res.status}`);
       const body = await res.clone().arrayBuffer();
@@ -65,7 +68,17 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const rel = './' + url.pathname.slice(new URL(self.registration.scope).pathname.length);
-    const key = event.request.mode === 'navigate' || rel === './' ? './index.html' : rel;
+    // Opening a page: a folder of ours that has its own page (./privacy/) shows that page; every
+    // other navigation opens the app. Sub-resources are served as themselves.
+    let key = rel;
+    if (event.request.mode === 'navigate' || rel.endsWith('/')) {
+      const page = rel.endsWith('/') ? `${rel}index.html` : rel.endsWith('/index.html') ? rel : `${rel}/index.html`;
+      if (page !== './index.html' && FILES[page]) {
+        // ./privacy and ./privacy/index.html → ./privacy/ (what the host does, so relative links work)
+        if (!rel.endsWith('/')) return Response.redirect(new URL(folderUrl(page), self.registration.scope).href, 301);
+        key = page;
+      } else key = './index.html';
+    }
     const hit = await cache.match(key);
     if (hit) return hit;
     try { return await fetch(event.request); }

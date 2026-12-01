@@ -24,8 +24,9 @@ const entries = (await sumsRes.text()).trim().split('\n').map((l) => l.split(/\s
 
 console.log('1. Every file is byte-for-byte what was built');
 for (const [hash, path] of entries) {
-  const isPage = path === './index.html';
-  const url = `${SITE}/${isPage ? '' : path.slice(2)}`;
+  // Pages are fetched at their folder address, as every host serves them ('./' and './privacy/').
+  const isPage = path.endsWith('/index.html');
+  const url = `${SITE}/${(isPage ? path.slice(0, -'index.html'.length) : path).slice(2)}`;
   const res = await fetch(url, { headers: isPage ? NAV : SUB, redirect: 'manual' });
   if (res.status !== 200) { bad(`${path}: HTTP ${res.status}`); continue; }
   const body = Buffer.from(await res.arrayBuffer());

@@ -22,6 +22,9 @@ export function parseJsonc(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 const read = (f) => parseJsonc(readFileSync(join(root, 'relay', f), 'utf8'));
+// The app's origin comes from ONE place — capacitor.config.json — so the relays can't drift from it.
+const cap = JSON.parse(readFileSync(new URL('../../capacitor.config.json', import.meta.url), 'utf8'));
+const APP_ORIGIN = `${cap.server.androidScheme}://${cap.server.hostname}`;
 const prod = read('wrangler.jsonc'), stg = read('wrangler.staging.jsonc');
 const origins = (c) => c.vars.ALLOWED_ORIGINS.split(',').map((s) => s.trim());
 
@@ -29,11 +32,11 @@ test('the JSONC reader keeps "//" inside strings and drops real comments', () =>
   assert.deepEqual(parseJsonc('{ // c\n "u": "https://x//y", /* z */ "n": [1,] }'), { u: 'https://x//y', n: [1] });
 });
 
-test('production config is unchanged: live domain, website-only origin, no workers.dev', () => {
+test('production config: live domain, the website and the app as the only origins, no workers.dev', () => {
   assert.equal(prod.name, 'murmur-relay');
   assert.deepEqual(prod.routes, [{ pattern: 'relay.princeisgenius.com', custom_domain: true }]);
   assert.equal(prod.workers_dev, false);
-  assert.deepEqual(origins(prod), ['https://murmur.princeisgenius.com']);
+  assert.deepEqual(origins(prod), ['https://murmur.princeisgenius.com', APP_ORIGIN]);
 });
 
 test('staging shares nothing with production', () => {
@@ -55,7 +58,7 @@ test('staging runs the same code with the same limits and storage layout', () =>
 });
 
 test('staging accepts exactly the Android app and the staging website on this PC', () => {
-  assert.deepEqual(origins(stg), ['https://localhost', 'http://localhost:8080']);
+  assert.deepEqual(origins(stg), [APP_ORIGIN, 'http://localhost:8080']);
   assert.ok(!origins(stg).includes('https://murmur.princeisgenius.com'), 'the live website keeps using the live relay');
 });
 

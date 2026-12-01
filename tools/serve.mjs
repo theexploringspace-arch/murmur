@@ -58,8 +58,16 @@ const server = createServer(async (req, res) => {
     if (url.pathname.endsWith('/index.html')) {
       res.writeHead(308, { ...SECURITY_HEADERS, Location: url.pathname.slice(0, -'index.html'.length) }).end(); return;
     }
+    // …and any other .html to its extension-less address, which it then serves (/about.html → /about).
+    if (url.pathname.endsWith('.html')) {
+      res.writeHead(308, { ...SECURITY_HEADERS, Location: url.pathname.slice(0, -'.html'.length) }).end(); return;
+    }
     let p = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
     if (p === '' || p.endsWith(sep)) p += 'index.html';
+    else if (!extname(p) && (await stat(join(dir, `${p}.html`)).catch(() => null))?.isFile()) p += '.html';
+    else if (!extname(p) && (await stat(join(dir, p, 'index.html')).catch(() => null))?.isFile()) {
+      res.writeHead(308, { ...SECURITY_HEADERS, Location: `${url.pathname}/` }).end(); return; // /privacy → /privacy/
+    }
     const file = join(dir, p);
     if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
     const s = await stat(file).catch(() => null);

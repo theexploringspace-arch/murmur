@@ -7,6 +7,8 @@
 //   npm i -D playwright && npx playwright install chromium   (one-time, needs internet)
 //   npm run build && npm run test:e2e
 
+import { networkInterfaces } from 'node:os';
+import { isLocalAddress } from '../../src/js/core/relink.js';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -1819,7 +1821,7 @@ test('Android app build (stand-in native bridge): no service worker, invite link
     assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length)), 0, 'no service worker registered');
     assert.ok((await native('Filesystem', 'rmdir')).some((o) => o.path === 'murmur-share' && o.directory === 'CACHE'));
 
-    // 2. Invite links carry the WEBSITE's address (https://localhost means nothing to a friend), and share natively.
+    // 2. Invite links carry the WEBSITE's address (the app's own address means nothing to a friend), and share natively.
     await page.waitForFunction(() => /connected to the relay|Far away/.test(document.body.textContent), null, { timeout: 30000 });
     await page.click(tid('link-invite'));
     await page.waitForFunction((s) => /#i=/.test(document.querySelector(s)?.value || ''), tid('invite-link'));
@@ -1882,7 +1884,10 @@ test('Android app build (stand-in native bridge): no service worker, invite link
   } catch (e) { console.error('DEBUG', errors, B.errors); throw e; } finally { await browser.close(); }
 });
 
-test('nearby re-link: a dropped nearby chat comes back with no codes; both at once → one link; respects the setting; never marks "verified"', { timeout: 300000 }, async () => {
+// Re-link only ever connects over a LOCAL network (relink.js isLocalAddress). A machine whose only
+// address is public (some cloud sandboxes) can't test it: say so, rather than time out mysteriously.
+const HAS_LAN = Object.values(networkInterfaces()).flat().some((i) => i && !i.internal && isLocalAddress(i.address));
+test('nearby re-link: a dropped nearby chat comes back with no codes; both at once → one link; respects the setting; never marks "verified"', { timeout: 300000, skip: !HAS_LAN && 'this machine has no private (local-network) address, and re-link only connects over a local network' }, async () => {
   const browser = await chromium.launch({ executablePath: CHROME, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
   const A = await profile(browser, 'alice-relink', { media: true }), B = await profile(browser, 'bob-relink', { media: true });
   const C = await profile(browser, 'carol-relink', { media: true }), D = await profile(browser, 'dave-relink', { media: true });
@@ -1966,5 +1971,46 @@ test('nearby re-link: a dropped nearby chat comes back with no codes; both at on
   } catch (e) {
     for (const p of [A, B, C, D]) console.error('DEBUG', p.name, p.errors, await p.page.evaluate(() => ({ view: document.querySelector('[data-testid="conn-state"]')?.outerHTML, relink: document.querySelector('[data-testid="relink"]')?.outerHTML, hidden: document.hidden, toasts: [...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent) })).catch((x) => x.message));
     throw e;
+  } finally { await browser.close(); }
+});
+
+test('privacy policy: a folder page that survives the offline install and the host\'s redirects; Help links to it', { timeout: 120000 }, async () => {
+  const browser = await chromium.launch({ executablePath: CHROME });
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  const h1 = () => page.textContent('h1');
+  try {
+    // Without Murmur installed: the host serves it, like Google's reviewers and new visitors see it.
+    await page.goto(`${ORIGIN}/privacy/`);
+    assert.equal(await h1(), 'Murmur privacy policy');
+    // The offline install fetches every file with redirects forbidden — including this page. If it
+    // installs, the folder page was fetched at the address the (Cloudflare-like) host really serves.
+    await page.goto(`${ORIGIN}/`);
+    await onboard({ page }, 'Pria', 'correct horse battery staple');
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 });
+    // Installed: opening the policy shows the policy (the worker used to answer every page with the app).
+    for (const path of ['/privacy/', '/privacy', '/privacy/index.html']) {
+      await page.goto(`${ORIGIN}${path}`);
+      assert.equal(await h1(), 'Murmur privacy policy', path);
+      assert.ok(new URL(page.url()).pathname === '/privacy/', `${path} ends at /privacy/ (relative links work)`);
+    }
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'), true, 'its stylesheet loaded');
+    // …even offline, from the verified cache.
+    await ctx.setOffline(true);
+    await page.goto(`${ORIGIN}/privacy/`);
+    assert.equal(await h1(), 'Murmur privacy policy', 'offline');
+    // Any other address still opens the app.
+    await page.goto(`${ORIGIN}/somewhere`);
+    await page.waitForSelector(tid('unlock-pass'));
+    await ctx.setOffline(false);
+    // Help & about → Privacy policy opens it.
+    await userReady(page); await page.fill(tid('unlock-pass'), 'correct horse battery staple'); await page.click(tid('unlock'));
+    await openSetting(page, 'help');
+    const [popup] = await Promise.all([ctx.waitForEvent('page'), page.click(tid('privacy-policy'))]);
+    await popup.waitForLoadState();
+    assert.equal(new URL(popup.url()).pathname, '/privacy/');
+    assert.equal(await popup.textContent('h1'), 'Murmur privacy policy');
+    assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

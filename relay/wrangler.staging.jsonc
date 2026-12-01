@@ -18,11 +18,11 @@
   "workers_dev": true,
   "preview_urls": false,
   // Who may connect:
-  //   https://localhost      — the Android app (Capacitor's address inside the app)
-  //   http://localhost:8080  — the website built for staging and served on your PC (npm run serve)
+  //   https://app.murmur.princeisgenius.com — the Android app (its own address, capacitor.config.json)
+  //   http://localhost:8080                 — the website built for staging, served on your PC
   // The origin check only stops OTHER WEBSITES from using the relay in a visitor's browser; messages
   // are protected by end-to-end encryption, not by this list.
-  "vars": { "ALLOWED_ORIGINS": "https://localhost,http://localhost:8080" },
+  "vars": { "ALLOWED_ORIGINS": "https://app.murmur.princeisgenius.com,http://localhost:8080" },
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
   "ratelimits": [

@@ -360,6 +360,11 @@ describe('secure session', () => {
     assert.deepEqual(s.inbox.A.map((m) => m.i), [...Array(N).keys()]);
     assert.deepEqual([...s.errors.A, ...s.errors.B], []);
     assert.ok(rekeys >= 5, `expected several re-keys, got ${rekeys}`);
+    // The last messages can start one more re-key. It is a round trip (the answerer moves to the new
+    // epoch when REKEY arrives, the offerer when the ACK comes back), so for a moment the epochs differ
+    // by design. Wait for it to COMPLETE — which also proves a re-key never gets stuck — then compare.
+    // (Comparing at once was a rare flake on a busy machine: 14 !== 15, every message delivered.)
+    await until(() => !s.A.pendingRekey && s.A.epoch === s.B.epoch, 10000);
     assert.equal(s.A.epoch, s.B.epoch);
   });
 

@@ -7,8 +7,13 @@ android {
         applicationId "com.princeisgenius.murmur"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
+        // Play Store: versionCode must go UP with every upload (1, 2, 3…); versionName is what people
+        // see and matches package.json "version" (Murmur's Help & about shows the same number).
+        // Release signing is NOT configured here on purpose: build the upload bundle with Android
+        // Studio's Build → Generate Signed App Bundle, so the key's passwords never sit in a file next
+        // to the code (docs/PLAY-STORE.md). test/unit/android-release.test.mjs checks all of this.
         versionCode 1
-        versionName "1.0"
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

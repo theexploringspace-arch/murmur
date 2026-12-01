@@ -3857,7 +3857,7 @@ const SETTINGS_PAGES = [
   { id: 'internet', icon: 'globe', title: 'Internet mode', sub: () => (S.remote ? (S.relayOnline ? 'On · connected' : 'On · relay unreachable') : 'Off · nearby only'),
     words: 'internet relay far away online offline nearby wifi hotspot reconnect automatically' },
   { id: 'help', icon: 'help', title: 'Help & about', sub: () => `Murmur ${APP_VERSION} · how it protects you`,
-    words: 'help about version update fingerprint build protect security how works' },
+    words: 'help about version update fingerprint build protect security how works privacy policy data' },
 ];
 
 function settingsHome() {
@@ -4000,6 +4000,9 @@ const SETTINGS_PAGE = {
       P.IS_APP ? h('p.hint', { 'data-testid': 'app-updates' }, 'Updates for the app come through the app store.')
         : updateBanner() || h('button', { onclick: () => { checkForUpdate(); toast('Checking for a new version…'); }, 'data-testid': 'check-update' }, 'Check for update'),
       h('button', { onclick: () => go('about') }, icon('shield', 18), ' How Murmur protects you'),
+      // The policy is a page of the website (privacy/index.html). The app opens the website's copy in
+      // the in-app browser: its own address (app.murmur…) means nothing outside the app.
+      h('button.linkish', { 'data-testid': 'privacy-policy', onclick: () => P.openExternal(new URL('privacy/', P.publicBase()).href).catch(() => {}) }, 'Privacy policy'),
     ];
   },
 };

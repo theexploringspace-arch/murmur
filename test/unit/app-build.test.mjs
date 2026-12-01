@@ -78,6 +78,18 @@ test('capacitor.config.json: app files load from the APK only — no remote serv
   assert.equal(cap.loggingBehavior, 'none');
 });
 
+test('capacitor.config.json: the app has its OWN https origin, never a name the app talks to', () => {
+  const cap = JSON.parse(readFileSync(join(root, 'capacitor.config.json'), 'utf8'));
+  // Permanent once on the Play Store: the vault lives in this origin's storage. Changing it later
+  // would leave every user's data behind. Its own name (not the shared https://localhost) means the
+  // relay's allow-list names Murmur's app alone.
+  assert.equal(cap.server?.androidScheme, 'https', 'https: a secure context (crypto, camera, location)');
+  assert.equal(cap.server?.hostname, 'app.murmur.princeisgenius.com');
+  // The app serves its files under this name and intercepts it, so it must never be a host the app
+  // fetches from (the website, the relay) — or those requests would never leave the phone.
+  for (const used of ['murmur.princeisgenius.com', 'relay.princeisgenius.com']) assert.notEqual(cap.server.hostname, used);
+});
+
 test('--relay accepts only a bare http(s) address (a typo must not build an app that never connects)', () => {
   for (const bad of ['murmur-relay-staging.x.workers.dev', 'https://x.workers.dev/v1', 'ftp://x.dev', 'https://x.dev?a=1', '']) {
     const r = spawnSync(process.execPath, [join(root, 'tools/build.mjs'), '--target', 'app', '--relay', bad, '--out', mkdtempSync(join(tmpdir(), 'x-'))]);

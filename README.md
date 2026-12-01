@@ -135,6 +135,9 @@ internet mode, a dropped nearby chat comes back **by itself** once both have Mur
 same Wi-Fi — the relay carries the encrypted request, nothing is announced on the network
 (docs/NEARBY-RELINK.md). A chat's **Reconnect** button does the same on demand.
 
+
+Privacy policy: https://murmur.princeisgenius.com/privacy/ (`src/privacy/`). Publishing the Android
+app: `docs/PLAY-STORE.md`.
 ---
 
 ## Internet mode: friends who are far away

@@ -6,7 +6,10 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "routes": [{ "pattern": "relay.princeisgenius.com", "custom_domain": true }],
-  "vars": { "ALLOWED_ORIGINS": "https://murmur.princeisgenius.com" },
+  // Who may connect: the website, and the Android app (its own address — capacitor.config.json
+  // server.hostname — a name that is never served on the internet). This only stops OTHER WEBSITES
+  // using the relay from a visitor's browser; messages are protected by end-to-end encryption.
+  "vars": { "ALLOWED_ORIGINS": "https://murmur.princeisgenius.com,https://app.murmur.princeisgenius.com" },
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
   // Calls: at most 20 TURN credential requests per minute per IP address (per Cloudflare location).

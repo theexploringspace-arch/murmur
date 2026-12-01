@@ -50,11 +50,11 @@ test('website: a page script defining window.Capacitor changes nothing', () => {
   noBridge();
 });
 
-test('app build: invite links point at the website, never at https://localhost', () => {
+test('app build: invite links point at the website, never at the app\'s own address', () => {
   fakeBridge();
   assert.equal(APP.IS_APP, true);
   assert.equal(APP.USE_SERVICE_WORKER, false);
-  assert.equal(APP.publicBase({ href: 'https://localhost/' }), 'https://murmur.princeisgenius.com/');
+  assert.equal(APP.publicBase({ href: 'https://app.murmur.princeisgenius.com/' }), 'https://murmur.princeisgenius.com/');
   noBridge();
 });
 

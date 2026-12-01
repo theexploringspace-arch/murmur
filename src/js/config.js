@@ -5,5 +5,5 @@ export const RELAY_URL = 'https://relay.princeisgenius.com';
 // --target app rewrites it; nothing else should. See src/js/platform.js.
 export const TARGET = 'web';
 // The website's public address. The app uses it for links other people open (invite links),
-// because the app's own address (https://localhost/) only exists inside the app.
+// because the app's own address (https://app.murmur.princeisgenius.com/) only exists inside the app.
 export const PUBLIC_URL = 'https://murmur.princeisgenius.com/';

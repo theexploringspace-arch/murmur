@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Murmur — Privacy policy</title>
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="privacy.css">
+</head>
+<body>
+<main>
+<header>
+  <img src="../icons/icon.svg" alt="" width="56" height="56">
+  <h1>Murmur privacy policy</h1>
+  <p class="meta">Effective 1 December 2026 · applies to the Murmur website (murmur.princeisgenius.com) and the Murmur Android app</p>
+</header>
+
+<p class="lead"><strong>In one sentence:</strong> your messages, contacts and files live on your own
+phone, encrypted with your passphrase; anything that travels through our server is end-to-end
+encrypted, so we can't read it — and we don't run ads, analytics or trackers.</p>
+
+<h2>Who we are</h2>
+<p>Murmur is made by Prince Is Genius. To contact us about privacy, use the developer contact
+address shown on Murmur's Google Play page.</p>
+
+<h2>What stays on your phone</h2>
+<ul>
+  <li>Your messages, contacts, files, profile and settings are stored <strong>only on your
+  device</strong>, in a vault encrypted with your passphrase (AES-256-GCM).</li>
+  <li>There is no account with us: no phone number, no email address. If you choose a
+  <strong>username</strong>, it is shown to your contacts; it unlocks the vault on your own phone,
+  not a server login.</li>
+  <li>The Android app turns off Android's cloud backup and phone-to-phone transfer for Murmur's
+  data, so nothing leaves the phone that way.</li>
+</ul>
+
+<h2>Nearby chats</h2>
+<p>On the same Wi-Fi or hotspot, phones talk <strong>directly</strong> to each other, end-to-end
+encrypted. Nothing passes through us. The person you chat with can see your phone's local network
+address, as with any direct connection.</p>
+
+<h2>Internet mode (our relay)</h2>
+<p>To reach someone who isn't nearby, Murmur uses a relay server we run on Cloudflare.</p>
+<ul>
+  <li><strong>What it carries:</strong> messages and files encrypted on your phone before they
+  leave it. The relay cannot read them, or see names or contacts.</li>
+  <li><strong>How long:</strong> each message is deleted once delivered; anything never collected is
+  erased after <strong>30 days</strong>.</li>
+  <li><strong>What it can see:</strong> your IP address, when you're online, the size and timing of
+  encrypted messages, and which mailboxes exchange them. That is metadata we cannot avoid seeing;
+  we don't use it for anything but delivering messages, and we don't sell or share it.</li>
+  <li>When a nearby chat drops, Murmur may use the relay to arrange reconnecting directly; that
+  request is encrypted too, and only your local network address is shared, with that contact only.</li>
+</ul>
+
+<h2>Calls</h2>
+<p>Voice and video calls are end-to-end encrypted between the two phones. Over the internet, calls
+are relayed by Cloudflare's call servers (TURN) by default, so the other person doesn't learn your IP
+address; Cloudflare sees both phones' IP addresses, call times and data volume — never the content.</p>
+
+<h2>Online backup (optional, off unless you turn it on)</h2>
+<p>If you switch it on, an encrypted copy of your vault is stored on the relay, locked with your
+username, passphrase and security PIN. We can't open it. It expires <strong>30 days</strong> after it
+was last refreshed. The list of your devices is stored the same way, sealed so we can't read it.</p>
+
+<h2>Permissions the app asks for</h2>
+<ul>
+  <li><strong>Camera</strong> — scanning a contact's code, video calls, photos you choose to send.</li>
+  <li><strong>Microphone</strong> — voice messages and calls.</li>
+  <li><strong>Location</strong> — only when you share your location or send an SOS, and only to the
+  contacts you send it to.</li>
+  <li><strong>Internet</strong> — the relay and calls.</li>
+</ul>
+<p>Each is asked for when you first use the feature, and you can refuse.</p>
+
+<h2>What we don't do</h2>
+<ul>
+  <li>No advertising, analytics, crash reporting or tracking of any kind.</li>
+  <li>No third-party code that collects data; no Google Firebase.</li>
+  <li>We don't sell, rent or share personal data.</li>
+</ul>
+
+<h2>Our hosting provider</h2>
+<p>The website and the relay run on Cloudflare, which processes network traffic (such as IP
+addresses) to deliver them, under its own privacy policy.</p>
+
+<h2>Deleting your data</h2>
+<ul>
+  <li>Your data is on your phone: uninstall Murmur, or use <em>Erase this device</em>, and it's gone.</li>
+  <li>Messages on the relay are deleted when delivered, and anything left after 30 days.</li>
+  <li>An online backup expires 30 days after its last refresh; you can also turn it off in Settings.</li>
+</ul>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version is published at this address with a new effective date.</p>
+
+<p class="back"><a href="../">Open Murmur</a></p>
+</main>
+</body>
+</html>
