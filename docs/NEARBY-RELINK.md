@@ -194,6 +194,14 @@ Not as browser tests, and why: "only public candidates / expired offer is ignore
 other side" relies on unknown relay messages falling through to `default: break` in `onAppMessage`,
 checked in the code (an older build can't be loaded in this harness).
 
+Result on the device — **PASS** (1 Dec 2026). TECNO Spark 30 Pro (KL7, Android 14, HiOS) running the
+app (fingerprint `c5cb-66bf-b14c-0eb0-2b6a-93f3-1c4f-2bf6`) and a laptop running the website
+(`2933-3690-4388-c1b2-4177-0182-b3f8-d68e`), same Wi-Fi, staging relay:
+- Reconnect button: `via internet` → `nearby · connected` on both, "nearby again" shown.
+- With HiOS "Power Saving Management For Apps" **on** (the freezer active): Home for 2 minutes —
+  the laptop fell back to `via internet` — then reopening Murmur brought both back to
+  `nearby · connected` with no taps.
+
 On the TECNO (the real test)
 - Nearby chat → Home 2 min (Murmur frozen) → reopen: `nearby · connected` within ~10 s, no codes.
 - Laptop on the same Wi-Fi, phone on mobile data only: stays `via internet` (LAN-only rule).
