@@ -13,6 +13,13 @@ test('usernames: normalized, validated', () => {
   assert.match(usernameProblem('_prince'), /start with a letter/);
   assert.match(usernameProblem('pri nce'), /letters, numbers/);
   assert.equal(usernameProblem('prince.is.genius'), null);
+  // The message names the exact character to change (a hyphen was the real-world stumble).
+  assert.equal(usernameProblem('prince-app1'), 'Username can’t contain hyphens (-). Use letters, numbers, dots (.) and underscores (_)');
+  assert.equal(usernameProblem('pri nce'), 'Username can’t contain spaces. Use letters, numbers, dots (.) and underscores (_)');
+  assert.equal(usernameProblem('prince!'), 'Username can’t contain “!”. Use letters, numbers, dots (.) and underscores (_)');
+  assert.equal(usernameProblem('.prince'), 'Username must start with a letter or number');
+  // Every refusal says it's about the username, even if shown away from the field (e.g. a toast).
+  for (const bad of ['ab', 'x'.repeat(21), '_a1', 'a b', 'a-b', 'a@b', 'é_ok']) assert.match(usernameProblem(bad), /^Username /, bad);
 });
 
 test('login record: only a salted hash unless "remember" is chosen; case-insensitive', async () => {

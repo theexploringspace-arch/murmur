@@ -2014,3 +2014,41 @@ test('privacy policy: a folder page that survives the offline install and the ho
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('setup form: each problem shows under the field it is about, focused, and clears when you type', { timeout: 120000 }, async () => {
+  const browser = await chromium.launch({ executablePath: CHROME });
+  const page = await (await browser.newContext({ viewport: { width: 400, height: 820 } })).newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  // Which field each shown problem sits under, and what it says.
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="field-error"]')]
+    .map((n) => ({ under: n.previousElementSibling?.dataset.testid, text: n.textContent })));
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.testid);
+  const P = 'correct horse battery staple';
+  try {
+    await page.goto(`${ORIGIN}/`);
+    await page.click(tid('get-started'));
+    await page.fill(tid('name'), 'Prince'); await page.fill(tid('username'), 'prince-app1');
+    await page.fill(tid('pass1'), P); await page.fill(tid('pass2'), P);
+    await page.click(tid('create'));
+    await page.waitForSelector(tid('field-error'));
+    assert.deepEqual(await shown(), [{ under: 'username', text: 'Username can’t contain hyphens (-). Use letters, numbers, dots (.) and underscores (_)' }]);
+    assert.equal(await focused(), 'username', 'the field to fix has focus');
+    assert.equal(await page.getAttribute(tid('username'), 'aria-invalid'), 'true');
+    assert.equal(await page.getAttribute(tid('username'), 'aria-describedby'), await page.getAttribute(tid('field-error'), 'id'), 'screen readers read the problem with the field');
+    assert.equal(await page.textContent('p.error'), '', 'not repeated at the bottom of the form');
+    // Correcting the field clears its problem straight away.
+    await page.fill(tid('username'), 'prince_app1');
+    assert.deepEqual(await shown(), []);
+    assert.equal(await page.getAttribute(tid('username'), 'aria-invalid'), null);
+    // A mismatch shows under "Confirm passphrase", not under the first passphrase box.
+    await page.fill(tid('pass2'), 'correct horse battery stapler');
+    await page.click(tid('create'));
+    await page.waitForSelector(tid('field-error'));
+    assert.deepEqual(await shown(), [{ under: 'pass2', text: 'Passphrases don’t match.' }]);
+    assert.equal(await focused(), 'pass2');
+    // Fixed: the account is created.
+    await page.fill(tid('pass2'), P); await page.click(tid('create'));
+    await page.waitForSelector(tid('settings'));
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

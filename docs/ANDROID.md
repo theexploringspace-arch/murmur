@@ -150,6 +150,20 @@ keys, `google-services.json`).
 
 `com.princeisgenius.murmur` becomes permanent the moment an app is uploaded to Google Play.
 
+### "Android resource linking failed … resource drawable/… not found"
+
+Seen once, right after the Play-readiness update moved the icon picture from `res/drawable-v24/`
+to `res/drawable/`. The code was fine: Gradle's incremental cache (`android\app\build`) recorded the
+old file as deleted and never compiled the new one with the same name. A fresh checkout builds cleanly.
+Fix: press ■ Stop in Android Studio, then
+
+```powershell
+Remove-Item -Recurse -Force C:\Users\princ\Projects\murmur\android\app\build
+```
+
+and Run again (if a file is "being used by another process", close Android Studio first). The folder
+holds only build output, which Gradle recreates.
+
 ## On-device checks (Tecno, debug build)
 
 Open `chrome://inspect` on the PC with the phone connected to watch the app's console.

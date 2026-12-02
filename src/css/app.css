@@ -75,6 +75,9 @@ label.toggle input { width: 22px; height: 22px; accent-color: var(--accent); }
 .hint { color: var(--fg2); font-size: 0.85rem; margin: 0.35rem 0; }
 .hint.small { font-size: 0.75rem; text-align: center; }
 .error { color: var(--danger); min-height: 1.2em; font-size: 0.92rem; }
+/* A problem shown under the field it's about (fieldError in app.js). */
+.field-error { color: var(--danger); font-size: 0.88rem; margin: 0.35rem 0 0; }
+[aria-invalid="true"] { border-color: var(--danger) !important; box-shadow: 0 0 0 1px var(--danger); }
 .row { display: flex; gap: 0.5rem; align-items: center; }
 .row input, .row select { flex: 1; }
 

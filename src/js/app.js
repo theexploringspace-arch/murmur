@@ -149,6 +149,29 @@ function modal({ title, body, actions }) {
   });
 }
 
+/** Show a problem right under the field it is about: marked invalid (red outline, read out by
+ *  screen readers), focused and scrolled into view. It clears as soon as the field changes.
+ *  `after` = the element to place it after (default: the field itself). */
+function fieldError(input, msg, { after = input, testid = 'field-error' } = {}) {
+  clearFieldError(input);
+  const id = `fe-${++fieldError.n}`;
+  const note = h('p.field-error', { id, role: 'alert', 'data-testid': testid }, msg);
+  after.after(note);
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', id);
+  input._fieldError = note;
+  const clear = () => clearFieldError(input);
+  input.addEventListener('input', clear, { once: true });
+  input.addEventListener('change', clear, { once: true });
+  input.focus({ preventScroll: true });
+  input.scrollIntoView?.({ block: 'center' });
+}
+fieldError.n = 0;
+function clearFieldError(input) {
+  input._fieldError?.remove(); input._fieldError = null;
+  input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby');
+}
+
 async function persistContacts() {
   await S.vault.putRecord('contacts', [...S.contacts.values()]);
 }
@@ -976,11 +999,13 @@ VIEWS.create = () => {
   const form = h('form.screen.narrow', {
     onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
+      [name, user, p1, p2].forEach(clearFieldError);
+      // Each problem shows under its own field, which gets focus, so it's clear what to fix.
       const nm = clampName(name.value);
-      if (!nm) { err.textContent = 'Pick a display name.'; return; }
-      const uProblem = usernameProblem(user.value); if (uProblem) { err.textContent = uProblem; return; }
-      if (p1.value.length < MIN_PASSPHRASE) { err.textContent = `Passphrase must be at least ${MIN_PASSPHRASE} characters.`; return; }
-      if (p1.value !== p2.value) { err.textContent = 'Passphrases don’t match.'; return; }
+      if (!nm) { fieldError(name, 'Pick a display name.'); return; }
+      const uProblem = usernameProblem(user.value); if (uProblem) { fieldError(user, uProblem); return; }
+      if (p1.value.length < MIN_PASSPHRASE) { fieldError(p1, `Passphrase must be at least ${MIN_PASSPHRASE} characters.`); return; }
+      if (p1.value !== p2.value) { fieldError(p2, 'Passphrases don’t match.'); return; }
       btn.disabled = true; btn.textContent = 'Creating keys…';
       try {
         const v = await Vault.create(SLOTS.a, p1.value);
@@ -1071,15 +1096,19 @@ VIEWS.unlock = () => {
 
 /** Accounts made before usernames existed pick one once. */
 async function chooseUsername() {
+  // Built once, so a rejected username stays in the box to be corrected rather than typed again.
+  const inp = h('input', { type: 'text', autocapitalize: 'none', spellcheck: false, placeholder: 'e.g. sam_k', 'aria-label': 'Username', 'data-testid': 'choose-username' });
+  const rem = h('input', { type: 'checkbox', checked: true });
+  let problem = null;
   for (;;) {
-    const inp = h('input', { type: 'text', autocapitalize: 'none', spellcheck: false, placeholder: 'e.g. sam_k', 'data-testid': 'choose-username' });
-    const rem = h('input', { type: 'checkbox', checked: true });
-    const v = await modal({ title: 'Choose a username',
+    const shown = modal({ title: 'Choose a username',
       body: [h('p', 'From now on you unlock Murmur with your username and passphrase. Contacts see it as @username.'), inp, h('label.toggle', rem, ' Remember it on this phone')],
       actions: [['Save', 'save', 'primary']] });
-    if (v !== 'save') continue;
-    const problem = usernameProblem(inp.value);
-    if (problem) { toast(problem, 'error'); continue; }
+    if (problem) fieldError(inp, problem); // the dialog is on screen now
+    const v = await shown;
+    if (v !== 'save') { problem = null; continue; }
+    problem = usernameProblem(inp.value);
+    if (problem) continue;
     await saveLogin(inp.value, rem.checked);
     await saveProfile({ username: normalizeUsername(inp.value) });
     toast(`You are @${normalizeUsername(inp.value)}`, 'success');
@@ -2865,13 +2894,15 @@ async function saveBackupFile() {
 async function askNewPin(title, body) {
   const p1 = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'new-password', maxlength: BK.PIN_MAX, placeholder: `New PIN (${BK.PIN_MIN}–${BK.PIN_MAX} digits)`, 'data-testid': 'pin-1', 'aria-label': 'New security PIN' });
   const p2 = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'new-password', maxlength: BK.PIN_MAX, placeholder: 'Type it again', 'data-testid': 'pin-2', 'aria-label': 'Repeat the security PIN' });
-  const err = h('p.error', { 'data-testid': 'pin-error' });
+  let problem = null;
   for (;;) {
-    const v = await modal({ title, body: [...[].concat(body), p1, p2, err], actions: [['Cancel', false], ['Save PIN', 'ok', 'primary']] });
+    const shown = modal({ title, body: [...[].concat(body), p1, p2], actions: [['Cancel', false], ['Save PIN', 'ok', 'primary']] });
+    if (problem) fieldError(problem.input, problem.msg, { testid: 'pin-error' }); // under the PIN box it's about
+    const v = await shown;
     if (v !== 'ok') return null;
-    const problem = BK.pinProblem(p1.value) || (p1.value !== p2.value ? 'The two PINs don’t match' : null);
+    const weak = BK.pinProblem(p1.value);
+    problem = weak ? { input: p1, msg: weak } : p1.value !== p2.value ? { input: p2, msg: 'The two PINs don’t match' } : null;
     if (!problem) return p1.value;
-    err.textContent = problem; toast(problem, 'error');
   }
 }
 const pinBody = () => [
@@ -3158,7 +3189,8 @@ VIEWS.restore = (mode = null) => {
     const btn = h('button.primary.big', { type: 'submit', 'data-testid': 'restore-go' }, 'Restore');
     return h('form.screen.narrow', { onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
-      const f = file.files[0]; if (!f) { err.textContent = 'Pick your backup file first.'; return; }
+      clearFieldError(file);
+      const f = file.files[0]; if (!f) { fieldError(file, 'Pick your backup file first.'); return; }
       if (!(await confirmReplace())) return;
       busy(btn, true, 'Restore');
       try {
@@ -3311,7 +3343,8 @@ function profileEditor(nameIn) {
     h('div.row', nameIn, h('button', { onclick: async () => { const n = clampName(nameIn.value); if (!n) return; await saveProfile({ name: n }); toast('Name saved'); } }, 'Save')),
     h('label', 'Username'),
     h('div.row', userIn, h('button', { 'data-testid': 'save-username', onclick: async () => {
-      const problem = usernameProblem(userIn.value); if (problem) { toast(problem, 'error'); return; }
+      clearFieldError(userIn);
+      const problem = usernameProblem(userIn.value); if (problem) { fieldError(userIn, problem, { after: userIn.parentNode }); return; }
       const remembered = !!(await store.get(LOGIN_KEY))?.user;
       await saveLogin(userIn.value, remembered);
       await saveProfile({ username: normalizeUsername(userIn.value) });

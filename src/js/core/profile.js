@@ -22,7 +22,13 @@ export function usernameProblem(s) {
   const u = normalizeUsername(s);
   if (u.length < 3) return 'Username must be at least 3 characters';
   if (u.length > 20) return 'Username can be at most 20 characters';
-  if (!USERNAME_RE.test(u)) return 'Use letters, numbers, dots and underscores (start with a letter or number)';
+  if (!USERNAME_RE.test(u)) {
+    if (!/^[a-z0-9]/.test(u)) return 'Username must start with a letter or number';
+    // Name the exact character, so people know what to change ("prince-app1" → the hyphen).
+    const bad = [...u].find((ch) => !/[a-z0-9_.]/.test(ch));
+    const what = bad === ' ' ? 'spaces' : bad === '-' ? 'hyphens (-)' : bad ? `“${bad}”` : 'that';
+    return `Username can’t contain ${what}. Use letters, numbers, dots (.) and underscores (_)`;
+  }
   return null;
 }
 
